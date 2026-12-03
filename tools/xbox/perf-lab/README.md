@@ -48,3 +48,15 @@ Each `.cfg` file below starts from `00_baseline_tier1.cfg` and adds **only ONE t
 
 ### Phase C — Standalone Single-Setting `.appx` Builds (Optional)
 If you also want separate `.appx` builds with a single setting baked directly into `boot.cfg`, open **GitHub → Actions → Perf Lab Build → Run workflow** and enter the key(s) into `extra_boot_cfg` (for example `jit_shared_cache=1` or `pso_fold=on`).
+
+### Phase D — Tier 3 C++ Ports (`tier3-all` or individual `tier3-*` branches)
+All Tier 3 ports default to **OFF** and are toggled individually in `boot_override.cfg`:
+
+| File | Feature Tested | Branch |
+| :--- | :--- | :--- |
+| `20_tier3_pso_critical_lane.cfg` | `pso_critical_lane=1` (2-thread foreground `D3D12PipelineCritical` lane) | `tier3-pso-critical-autotuner` / `tier3-all` |
+| `21_tier3_pso_auto_tune.cfg` | `pso_auto_tune=1` (1 s FPS-probing builder concurrency auto-tuner) | `tier3-pso-critical-autotuner` / `tier3-all` |
+| `22_tier3_pso_critical_and_autotune.cfg` | Both `pso_critical_lane=1` + `pso_auto_tune=1` | `tier3-pso-critical-autotuner` / `tier3-all` |
+| `23_tier3_jit_page_reuse.cfg` | `jit_page_reuse=1`, `jit_cap_floor_mib=192`, `jit_release_cap_mib=0` | `tier3-jit-page-reuse` / `tier3-all` |
+| `24_tier3_elastic_clock.cfg` | `elastic_clock=1` (adaptive Q16.16 0.85×–1.0× guest clock + self-harm guard) | `tier3-elastic-clock` / `tier3-all` |
+| `25_tier3_all_combined.cfg` | Full combined Tier 1 + Tier 2 + Tier 3 profile | `tier3-all` |
