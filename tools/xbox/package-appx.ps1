@@ -68,6 +68,13 @@ param(
     # A second app next to the release one: identity Jadyx.Canary, tile "Jadyx Canary". Windows
     # keeps its own LocalState (keys, firmware, saves, shaders); the games folder is shared.
     [switch] $Canary,
+    # Custom package identity name (e.g. Jadyx.Lab.Test1) for side-by-side install next to Jadyx
+    # and Jadyx Canary. Allowed characters: letters, digits, '.', '-'.
+    [string] $AppName,
+    # Custom Xbox dashboard tile / display name (e.g. "Jadyx Lab Test1").
+    [string] $DisplayName,
+    # Custom launch protocol scheme (e.g. "jadyx-lab-test1", lowercase).
+    [string] $ProtocolName,
     # Signing certificate as a PFX file (CI), its password in $env:JADYX_PFX_PASSWORD. Without it
     # the CurrentUser\My certificate for $PublisherCN is used, or minted.
     [string] $PfxPath
@@ -76,7 +83,8 @@ param(
 $ErrorActionPreference = "Stop"
 if ($Release) {
     if ($BootNro -or $Game -or $StageScript -or $Profile -or $Hunt -or $GraphicsCapture -or
-        $DebugLayer -or $MaterialProbeShaders -or $RunSeconds -gt 0 -or $BootCfg.Count -gt 0) {
+        $DebugLayer -or $MaterialProbeShaders -or $RunSeconds -gt 0 -or $BootCfg.Count -gt 0 -or
+        $AppName -or $DisplayName -or $ProtocolName) {
         throw 'A release package takes no payload, user data or diagnostic options'
     }
     $Library = [switch]$true
@@ -236,7 +244,26 @@ if ($Canary) {
     $mf.Package.Applications.Application.Extensions.Extension.Protocol.Name = "jadyx-canary"
     Write-Host "identity : Jadyx.Canary (installs next to Jadyx, links jadyx-canary:)"
 }
-if ($Version -or $Canary) {
+if ($AppName) {
+    if ($AppName -notmatch '^[A-Za-z0-9][A-Za-z0-9.-]{1,48}[A-Za-z0-9]$') {
+        throw "Invalid AppName '$AppName': expected 3-50 chars of [A-Za-z0-9.-]"
+    }
+    $mf.Package.Identity.Name = $AppName
+}
+if ($DisplayName) {
+    $mf.Package.Properties.DisplayName = $DisplayName
+    $mf.Package.Applications.Application.VisualElements.DisplayName = $DisplayName
+}
+if ($ProtocolName) {
+    if ($ProtocolName -notmatch '^[a-z0-9][a-z0-9+.-]{1,38}$') {
+        throw "Invalid ProtocolName '$ProtocolName': expected lowercase scheme [a-z0-9+.-]"
+    }
+    $mf.Package.Applications.Application.Extensions.Extension.Protocol.Name = $ProtocolName
+}
+if ($AppName -or $DisplayName -or $ProtocolName) {
+    Write-Host "identity : $($mf.Package.Identity.Name) (tile '$($mf.Package.Properties.DisplayName)', links $($mf.Package.Applications.Application.Extensions.Extension.Protocol.Name):)"
+}
+if ($Version -or $Canary -or $AppName -or $DisplayName -or $ProtocolName) {
     if ($Version) { $mf.Package.Identity.Version = $Version }
     # XmlDocument.Save alone writes a UTF-8 BOM; updaters up to 0.3.7.0 reject such a manifest.
     $settings = New-Object System.Xml.XmlWriterSettings
