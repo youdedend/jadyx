@@ -199,10 +199,11 @@ struct BootConfig {
     bool geo_hunt{};
     /// "pso_menu=1": the quick menu row that changes pso_boost at run time.
     bool pso_menu{};
-    /// Out-of-range index check and fix (on by default): "geo_oob=0" turns both off,
-    /// "geo_oob_fix=0" keeps the check and its log but draws the triangles as they are.
-    bool geo_oob{true};
-    bool geo_oob_fix{true};
+    /// Out-of-range index check and fix (off by default in Jadyx Fast; "geo_oob=1" re-enables).
+    bool geo_oob{false};
+    bool geo_oob_fix{false};
+    /// Skip synchronous GPU->CPU buffer readback stalls during buffer cache GC ("async_buffer_gc=1").
+    bool async_buffer_gc{false};
     u32 geo_hunt_check_kb{};
     u32 geo_hunt_upload_kb{};
     /// On by default ("precise_writes=0" or the glitch hunt page turns it off): CPU writes into a
@@ -351,8 +352,8 @@ struct BootConfig {
     /// "pso_loading=0|1|check" (D3D12::SetPsoLoading).
     VideoCore::FramePipeline::Mode pso_loading{VideoCore::FramePipeline::Mode::On};
     /// "cpu_write_defer=0|1|check" (VideoCommon::CpuWriteQueue). boot.cfg wins over Settings >
-    /// Graphics and the game's own Graphics, where it is off until the player turns it on.
-    VideoCore::FramePipeline::Mode cpu_write_defer{VideoCore::FramePipeline::Mode::Off};
+    /// Graphics and the game's own Graphics.
+    VideoCore::FramePipeline::Mode cpu_write_defer{VideoCore::FramePipeline::Mode::On};
     /// "cpu_write_test=1" (VideoCommon::CpuWriteQueue::TestPhase). Diagnostic only.
     bool cpu_write_test{};
     /// "jit_read_table=0|1|check" (Common::PageTable::SetJitReadTable).
@@ -388,7 +389,7 @@ struct BootConfig {
     bool cpu_pin_from_boot_cfg{};
     /// Settings > Graphics "Fixed core map" (the game's own over the global one): the topology
     /// map instead of the default, which pins only the GPU thread.
-    bool fixed_core_map{};
+    bool fixed_core_map{true};
     /// VideoCore::FastPaths, from Settings > Graphics and the game's own Graphics.
     bool gpu_fast_paths{true};
     /// VideoCommon::CpuWriteQueue::SetAllWrites, from Settings > Graphics and the game's own Graphics.
@@ -493,7 +494,7 @@ struct BootConfig {
     Settings::CpuAccuracy cpu_accuracy{Settings::CpuAccuracy::Unsafe};
     /// GPU and DMA accuracy ("gpu_accuracy=low|high", "dma_accuracy=default|unsafe|safe"), for
     /// A/B runs of what the high level costs the GPU thread.
-    Settings::GpuAccuracy gpu_accuracy{Settings::GpuAccuracy::High};
+    Settings::GpuAccuracy gpu_accuracy{Settings::GpuAccuracy::Low};
     /// A game's advanced graphics; there is no boot.cfg key.
     Settings::AnisotropyMode anisotropy{Settings::AnisotropyMode::Default};
     Settings::ConsoleMode console_mode{Settings::ConsoleMode::Docked};

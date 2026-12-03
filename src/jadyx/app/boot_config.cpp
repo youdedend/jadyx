@@ -450,6 +450,12 @@ static void ParseBootConfigPath(const std::string& file_path, BootConfig& config
                           (config.elastic_clock ? "on" : "off"));
                 continue;
             }
+            if (line == "async_buffer_gc=0" || line == "async_buffer_gc=1") {
+                config.async_buffer_gc = line.back() == '1';
+                WriteDiag(std::string("boot.cfg: async buffer GC (skip sync readback) ") +
+                          (config.async_buffer_gc ? "on" : "off"));
+                continue;
+            }
             if (line.starts_with("guest_clock_scale=")) {
                 const std::string_view value = std::string_view{line}.substr(18);
                 u32 parsed{};

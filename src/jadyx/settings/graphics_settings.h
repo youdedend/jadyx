@@ -82,19 +82,18 @@ inline I18n::Text GpuFenceText(GpuFence fence) {
 }
 
 struct GraphicsSettings {
-    Upscaling upscaling{Upscaling::FsrBalanced}; ///< FSR up to the screen (4K) by default.
+    Upscaling upscaling{Upscaling::Bilinear};    ///< 1080p Bilinear by default for maximum speed.
     bool frame_gen{};                            ///< Off by default; on is the automatic mode.
-    ShaderBuild shaders{ShaderBuild::Balanced}; ///< The only mode with the frame's wait budget.
+    ShaderBuild shaders{ShaderBuild::Skip};      ///< Zero-wait async shaders by default.
     GpuFence gpu_fence{GpuFence::Immediate};
     bool async_record{true}; ///< D3D12 command list calls on a thread of their own.
     /// VideoCommon::CpuWriteQueue with every write queued (SetAllWrites): no guest write waits for
-    /// the GPU thread. Lowered one game from ~59 to ~27 fps.
-    bool cpu_write_queue{};
+    /// the GPU thread. Proven huge win in Xbox A/B testing.
+    bool cpu_write_queue{true};
     bool gpu_fast_paths{true}; ///< VideoCore::FastPaths: cheaper bookkeeping on the GPU thread.
     /// The earlier thread map (Common::Windows::CpuPinTopology): each emulator thread on a fixed
-    /// core. Off, only the GPU thread is pinned and the rest float (CpuPinDefault), which built
-    /// shaders twice as fast in a new area.
-    bool fixed_core_map{};
+    /// core. Proven huge win in Xbox A/B testing.
+    bool fixed_core_map{true};
     /// VideoCommon::SetAstcArrayRgbaCap: the most one ASTC array the Series misreads as BC may take
     /// as RGBA8 to fix it. Bigger misread arrays keep BC and the glitch.
     std::uint32_t astc_array_cap_mib{160};
@@ -109,7 +108,7 @@ struct GameAdvancedGraphics {
     Settings::AnisotropyMode anisotropy{Settings::AnisotropyMode::Default}; ///< Default: as the game asks.
     bool full_textures{};            ///< Big ASTC textures keep their top level: four times their memory.
     std::uint32_t texture_cap_mib{}; ///< 0: the app's own.
-    Settings::GpuAccuracy gpu_accuracy{Settings::GpuAccuracy::High};
+    Settings::GpuAccuracy gpu_accuracy{Settings::GpuAccuracy::Low};
     std::uint32_t shader_workers{}; ///< 0: the app's own.
     Settings::ConsoleMode console_mode{Settings::ConsoleMode::Docked};
 

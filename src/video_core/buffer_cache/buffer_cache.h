@@ -73,7 +73,9 @@ void BufferCache<P>::RunGarbageCollector() {
         }
         --num_iterations;
         auto& buffer = slot_buffers[buffer_id];
-        DownloadBufferMemory(buffer);
+        if (!VideoCore::AsyncBufferGc()) {
+            DownloadBufferMemory(buffer);
+        }
         DeleteBuffer(buffer_id);
         return false;
     };

@@ -30,6 +30,18 @@ inline void SetExactGpuReads(bool enabled) {
     exact_gpu_reads.store(enabled, std::memory_order_relaxed);
 }
 
+/// Skip synchronous GPU->CPU DownloadBufferMemory (runtime.Finish) stalls during buffer cache GC
+/// ("async_buffer_gc=1", default off).
+inline std::atomic<bool> async_buffer_gc{false};
+
+inline bool AsyncBufferGc() {
+    return async_buffer_gc.load(std::memory_order_relaxed);
+}
+
+inline void SetAsyncBufferGc(bool enabled) {
+    async_buffer_gc.store(enabled, std::memory_order_relaxed);
+}
+
 /// Advanced before every fence and syncpoint the GPU thread signals while exact GPU reads are on. A
 /// CPU read that skips the flush check because an earlier read checked the same area must not skip
 /// it once the guest can have learned of GPU work done after that check.

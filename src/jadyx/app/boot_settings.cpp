@@ -137,6 +137,7 @@ void ApplyGameGraphics(Core::System& system, const BootConfig& config, const Gam
     system.CoreTiming().SetElasticClockEnabled(config.elastic_clock);
     const bool exact_gpu_reads = config.exact_gpu_reads.value_or(game.exact_gpu_reads);
     VideoCore::SetExactGpuReads(exact_gpu_reads);
+    VideoCore::SetAsyncBufferGc(config.async_buffer_gc);
     // Read by the texture cache at its next frame: in game it reloads the misread arrays the new
     // cap moves between BC and RGBA8.
     VideoCommon::RequestAstcArrayRgbaCap(u64{graphics.astc_array_cap_mib} << 20);
