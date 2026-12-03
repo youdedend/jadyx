@@ -105,6 +105,20 @@ void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
     checkpoint_clock_origin = 0;
     guest_clock_segments = {};
     guest_clock_slot.store(0, std::memory_order_relaxed);
+    elastic_clock.window_ns = {};
+    elastic_clock.window_count = 0;
+    elastic_clock.window_idx = 0;
+    elastic_clock.last_frame_ns = 0;
+    elastic_clock.slow_streak = 0;
+    elastic_clock.last_swap_interval = 0;
+    elastic_clock.last_lower_interval_ns = 0;
+    elastic_clock.current_scale_q16 = 65536U;
+    elastic_clock.baseline_min_ns = 0;
+    elastic_clock.baseline_scale_q16 = 65536U;
+    elastic_clock.scaled_frames = 0;
+    elastic_clock.self_harm_strikes = 0;
+    elastic_clock.cooldown_until_ns = 0;
+    elastic_clock.session_disabled = false;
     checkpoint_gpu_origin = 0;
     checkpoint_resume_pending = false;
     on_thread_init = std::move(on_thread_init_);
@@ -294,25 +308,187 @@ u64 CoreTiming::RawClockTicks() const {
 }
 
 void CoreTiming::SetGuestClockPercent(u32 percent) {
+    const u32 clamped = std::clamp(percent, 50U, 100U);
+    const u32 scale_q16 = clamped >= 100U ? 65536U : (clamped * 65536U + 50U) / 100U;
+    SetGuestClockScaleQ16(scale_q16);
+}
+
+void CoreTiming::SetGuestClockScaleQ16(u32 scale_q16) {
+    constexpr u32 SCALE_ONE = 65536U;
+    constexpr u32 SCALE_MIN = 32768U; // 0.5x floor
+    const u32 clamped = std::clamp(scale_q16, SCALE_MIN, SCALE_ONE);
+    std::scoped_lock lock{guest_clock_write_mutex};
     const u32 slot = guest_clock_slot.load(std::memory_order_relaxed);
-    if (guest_clock_segments[slot].percent == percent) {
+    if (guest_clock_segments[slot].scale_q16 == clamped) {
         return;
     }
     const u64 raw = RawClockTicks();
-    guest_clock_segments[slot ^ 1] = {raw, ScaleGuestClock(raw), percent};
+    guest_clock_segments[slot ^ 1] = {raw, ScaleGuestClock(raw), clamped};
     guest_clock_slot.store(slot ^ 1, std::memory_order_release);
+}
+
+void CoreTiming::SetElasticClockEnabled(bool enabled) {
+    elastic_clock.enabled.store(enabled, std::memory_order_release);
+    if (!enabled) {
+        elastic_clock.current_scale_q16 = 65536U;
+        SetGuestClockScaleQ16(65536U);
+    }
+}
+
+void CoreTiming::OnElasticFrame(s32 swap_interval) {
+    if (!elastic_clock.enabled.load(std::memory_order_acquire) || elastic_clock.session_disabled) {
+        return;
+    }
+
+    constexpr u32 SCALE_ONE = 65536U;
+    constexpr u32 SCALE_FLOOR = 0xD99AU; // ~0.85x
+    constexpr u32 DEADBAND = 0xA3U;      // ~0.25%
+    constexpr u64 NS_PER_60HZ = 16'666'667ULL;
+    constexpr u64 NS_TRIGGER_60HZ = 16'716'667ULL; // 1.003x
+    constexpr u64 NS_TARGET_60HZ = 16'333'333ULL;  // 0.98x
+    constexpr u64 JUMP_WINDOW_NS = 3'000'000'000ULL;
+    constexpr u64 COOLDOWN_NS = 30'000'000'000ULL;
+
+    const u64 now_ns = static_cast<u64>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+
+    auto reset_to_one = [&] {
+        if (elastic_clock.current_scale_q16 != SCALE_ONE) {
+            elastic_clock.current_scale_q16 = SCALE_ONE;
+            SetGuestClockScaleQ16(SCALE_ONE);
+        }
+        elastic_clock.scaled_frames = 0;
+        elastic_clock.baseline_min_ns = 0;
+    };
+
+    if (now_ns < elastic_clock.cooldown_until_ns) {
+        reset_to_one();
+        elastic_clock.last_frame_ns = now_ns;
+        return;
+    }
+
+    if (swap_interval < 1 || swap_interval > 4) {
+        elastic_clock.window_count = 0;
+        elastic_clock.slow_streak = 0;
+        reset_to_one();
+        elastic_clock.last_frame_ns = now_ns;
+        return;
+    }
+
+    const u64 prev_ns = elastic_clock.last_frame_ns;
+    elastic_clock.last_frame_ns = now_ns;
+    if (prev_ns == 0 || now_ns <= prev_ns) {
+        elastic_clock.last_swap_interval = swap_interval;
+        return;
+    }
+
+    const u64 frame_ns = now_ns - prev_ns;
+    const u64 budget_ns = static_cast<u64>(swap_interval) * NS_PER_60HZ;
+    const u64 pause_limit_ns = budget_ns * 16ULL / 10ULL; // 1.6x budget
+
+    if (frame_ns > pause_limit_ns) {
+        if (++elastic_clock.slow_streak >= 4) {
+            elastic_clock.window_count = 0;
+            reset_to_one();
+        }
+        return;
+    }
+    elastic_clock.slow_streak = 0;
+
+    // Swap-interval upward jump shortcut (e.g. 60 -> 30 double-buffer drop within 3s).
+    if (elastic_clock.last_swap_interval >= 1 && swap_interval > elastic_clock.last_swap_interval &&
+        now_ns - elastic_clock.last_lower_interval_ns <= JUMP_WINDOW_NS) {
+        elastic_clock.last_swap_interval = swap_interval;
+        if (elastic_clock.current_scale_q16 != SCALE_FLOOR) {
+            elastic_clock.baseline_min_ns = frame_ns;
+            elastic_clock.baseline_scale_q16 = elastic_clock.current_scale_q16;
+            elastic_clock.scaled_frames = 0;
+            elastic_clock.current_scale_q16 = SCALE_FLOOR;
+            SetGuestClockScaleQ16(SCALE_FLOOR);
+        }
+        return;
+    }
+    if (elastic_clock.last_swap_interval == 0 || swap_interval <= elastic_clock.last_swap_interval) {
+        elastic_clock.last_lower_interval_ns = now_ns;
+    }
+    elastic_clock.last_swap_interval = swap_interval;
+
+    // 4-frame rolling window -> min_frame_ns.
+    elastic_clock.window_ns[elastic_clock.window_idx] = frame_ns;
+    elastic_clock.window_idx = (elastic_clock.window_idx + 1U) & 3U;
+    if (elastic_clock.window_count < 4U) {
+        ++elastic_clock.window_count;
+        return;
+    }
+    u64 min_frame_ns = elastic_clock.window_ns[0];
+    for (u32 i = 1; i < 4U; ++i) {
+        min_frame_ns = (std::min)(min_frame_ns, elastic_clock.window_ns[i]);
+    }
+
+    // Self-harm detector: if slowing guest clock stretches real frame times by >= 70% of the
+    // slowdown ratio, the game paces itself by CNTPCT rather than vsync — back off.
+    if (elastic_clock.current_scale_q16 < SCALE_ONE && elastic_clock.baseline_min_ns > 0) {
+        if (++elastic_clock.scaled_frames >= 8U) {
+            const double slowdown =
+                static_cast<double>(elastic_clock.baseline_scale_q16 -
+                                    elastic_clock.current_scale_q16) /
+                static_cast<double>(elastic_clock.baseline_scale_q16);
+            const double stretch =
+                min_frame_ns > elastic_clock.baseline_min_ns
+                    ? static_cast<double>(min_frame_ns - elastic_clock.baseline_min_ns) /
+                          static_cast<double>(elastic_clock.baseline_min_ns)
+                    : 0.0;
+            if (slowdown > 0.01 && stretch >= slowdown * 0.70) {
+                ++elastic_clock.self_harm_strikes;
+                reset_to_one();
+                if (elastic_clock.self_harm_strikes >= 2U) {
+                    elastic_clock.session_disabled = true;
+                    LOG_INFO(Core_Timing,
+                             "Elastic clock: self-harm detected twice, disabled for this session");
+                } else {
+                    elastic_clock.cooldown_until_ns = now_ns + COOLDOWN_NS;
+                    LOG_INFO(Core_Timing,
+                             "Elastic clock: self-harm detected, cooling down for 30 s");
+                }
+                return;
+            }
+            elastic_clock.scaled_frames = 0;
+        }
+    }
+
+    const u64 trigger_ns = static_cast<u64>(swap_interval) * NS_TRIGGER_60HZ;
+    const u64 target_ns = static_cast<u64>(swap_interval) * NS_TARGET_60HZ;
+    u32 desired_q16 = SCALE_ONE;
+    if (min_frame_ns > trigger_ns) {
+        const u64 raw_q16 = (target_ns * u64{SCALE_ONE}) / min_frame_ns;
+        desired_q16 = std::clamp<u32>(static_cast<u32>(raw_q16), SCALE_FLOOR, SCALE_ONE);
+    }
+
+    const u32 cur = elastic_clock.current_scale_q16;
+    const u32 diff = desired_q16 > cur ? desired_q16 - cur : cur - desired_q16;
+    if (diff > DEADBAND || (desired_q16 == SCALE_ONE && cur != SCALE_ONE)) {
+        if (cur == SCALE_ONE && desired_q16 < SCALE_ONE) {
+            elastic_clock.baseline_min_ns = min_frame_ns;
+            elastic_clock.baseline_scale_q16 = SCALE_ONE;
+            elastic_clock.scaled_frames = 0;
+        }
+        elastic_clock.current_scale_q16 = desired_q16;
+        SetGuestClockScaleQ16(desired_q16);
+    }
 }
 
 u64 CoreTiming::ScaleGuestClock(u64 ticks) const {
     const GuestClockSegment& segment =
         guest_clock_segments[guest_clock_slot.load(std::memory_order_acquire)];
-    if (segment.percent == 100) {
+    if (segment.scale_q16 == 65536U) {
         return segment.guest_base + (ticks - segment.raw_base);
     }
     // A reader that took its ticks just before a change may be behind the new segment.
     return ticks <= segment.raw_base
                ? segment.guest_base
-               : segment.guest_base + (ticks - segment.raw_base) * segment.percent / 100;
+               : segment.guest_base + (((ticks - segment.raw_base) * u64{segment.scale_q16}) >> 16);
 }
 
 u64 CoreTiming::GetClockTicks() const {

@@ -170,6 +170,15 @@ public:
     /// the counter goes on from where it is, without a jump.
     void SetGuestClockPercent(u32 percent);
 
+    /// Continuous Q16.16 fixed-point guest clock scale (65536 = 1.0x).
+    void SetGuestClockScaleQ16(u32 scale_q16);
+
+    /// Tier 3: adaptive elastic guest clock controller (0.85x..1.0x with self-harm detector).
+    void SetElasticClockEnabled(bool enabled);
+
+    /// Called when a new game frame is acquired for presentation with its normalized swap interval.
+    void OnElasticFrame(s32 swap_interval);
+
     /// Returns the current GPU tick value.
     u64 GetGPUTicks() const;
 
@@ -220,16 +229,36 @@ private:
     s64 checkpoint_restore_ns{};
     u64 checkpoint_restore_clock{};
     u64 checkpoint_restore_gpu{};
-    /// The guest's counter from raw_base on: it stays continuous when the percent changes and
-    /// across a Pulse resume.
+    /// The guest's counter from raw_base on: it stays continuous when the scale changes and
+    /// across a Pulse resume. Q16.16 fixed point (65536 = 1.0x).
     struct GuestClockSegment {
         u64 raw_base{};
         u64 guest_base{};
-        u32 percent{100};
+        u32 scale_q16{65536};
     };
     /// Any thread reads the clock: a change fills the other slot and then publishes its index.
     std::array<GuestClockSegment, 2> guest_clock_segments{};
     std::atomic<u32> guest_clock_slot{0};
+    std::mutex guest_clock_write_mutex;
+
+    struct ElasticClockState {
+        std::atomic<bool> enabled{false};
+        std::array<u64, 4> window_ns{};
+        u32 window_count{};
+        u32 window_idx{};
+        u64 last_frame_ns{};
+        u32 slow_streak{};
+        s32 last_swap_interval{};
+        u64 last_lower_interval_ns{};
+        u32 current_scale_q16{65536};
+        u64 baseline_min_ns{};
+        u32 baseline_scale_q16{65536};
+        u32 scaled_frames{};
+        u32 self_harm_strikes{};
+        u64 cooldown_until_ns{};
+        bool session_disabled{};
+    };
+    ElasticClockState elastic_clock{};
 
     [[nodiscard]] u64 RawClockTicks() const;
     [[nodiscard]] u64 ScaleGuestClock(u64 ticks) const;

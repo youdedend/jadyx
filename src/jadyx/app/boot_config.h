@@ -325,6 +325,8 @@ struct BootConfig {
     VideoCore::FramePipeline::Mode vsync_nowait{VideoCore::FramePipeline::Mode::On};
     /// "guest_clock_scale=50-100", over the game's own setting (CoreTiming::SetGuestClockPercent).
     std::optional<u32> guest_clock_percent;
+    /// Tier 3: adaptive continuous elastic guest clock 0.85x..1.0x ("elastic_clock=1", default off).
+    bool elastic_clock{false};
     /// "exact_gpu_reads=0|1", over the game's own setting (VideoCore::SetExactGpuReads).
     std::optional<bool> exact_gpu_reads;
     /// "semaphore_order=supersede|strict" (VideoCore::SemaphoreOrder); supersede by default.

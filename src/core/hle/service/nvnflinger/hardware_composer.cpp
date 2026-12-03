@@ -13,6 +13,7 @@
 
 #include <boost/container/small_vector.hpp>
 
+#include "core/core_timing.h"
 #include "core/hle/service/nvdrv/devices/nvdisp_disp0.h"
 #include "core/hle/service/nvnflinger/buffer_item.h"
 #include "core/hle/service/nvnflinger/buffer_item_consumer.h"
@@ -52,7 +53,8 @@ HardwareComposer::HardwareComposer() = default;
 HardwareComposer::~HardwareComposer() = default;
 
 u32 HardwareComposer::ComposeLocked(f32* out_speed_scale, Display& display,
-                                    Nvidia::Devices::nvdisp_disp0& nvdisp) {
+                                    Nvidia::Devices::nvdisp_disp0& nvdisp,
+                                    Core::Timing::CoreTiming* core_timing) {
 #if BOOST_VERSION >= 108100 || __GNUC__ > 12
     boost::container::small_vector<HwcLayer, 2> composition_stack;
     boost::container::small_vector<ConsumerId, 2> composed_consumers;
@@ -187,6 +189,9 @@ u32 HardwareComposer::ComposeLocked(f32* out_speed_scale, Display& display,
     }
 
     if (game_acquired) {
+        if (core_timing && swap_interval) {
+            core_timing->OnElasticFrame(*swap_interval);
+        }
         TrackFrameChainLocked(swap_interval);
     } else {
         TrackFrameChainLocked(std::nullopt);
