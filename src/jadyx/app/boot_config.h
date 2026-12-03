@@ -71,6 +71,13 @@ struct BootConfig {
     /// be mapped on first run): a first run of code in a page made another core's store into the
     /// same page fault on the console.
     bool jit_lock_exec{true};
+    /// Tier 3: keep committed JIT code pages warm across clears without decommitting
+    /// ("jit_page_reuse=1").
+    bool jit_page_reuse{false};
+    /// Per-cache JIT growth floor under pressure ("jit_cap_floor_mib=", default 64).
+    u32 jit_cap_floor_mib{64};
+    /// Emergency JIT release/shrink cap ("jit_release_cap_mib=", default 96; 0 disables release).
+    u32 jit_release_cap_mib{96};
     /// Texture memory past which clean textures unused for a while are evicted even with headroom
     /// left ("texture_cap_mib=", 0 turns it off). They decode again from guest memory when used.
     /// At 1024 a heavy world entry kept 830 MiB of textures through its load and ran out of memory;

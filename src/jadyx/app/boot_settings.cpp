@@ -314,6 +314,7 @@ void ApplyBootConfig(const BootConfig& config, const BootSurface& surface, bool 
     g_test_memory_limit = u64{config.memory_limit_mib} << 20;
     Core::SetJitCodeCacheSize(config.jit_cache_mib << 20);
     Dynarmic::SetCodeCacheCap(0);
+    Dynarmic::SetCodePageReuse(config.jit_page_reuse);
     Dynarmic::SetDualMappedCode(config.jit_dual_map);
     Dynarmic::SetLockedCode(config.jit_lock_code);
     Dynarmic::SetLockedExecView(config.jit_lock_exec);

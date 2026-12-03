@@ -30,10 +30,10 @@ namespace {
 constexpr u64 LOW_HEADROOM = 150ULL << 20;
 constexpr u64 LOW_HEADROOM_STEP = 50ULL << 20;
 // Short of memory, each JIT code cache keeps what it has committed, or this much.
-constexpr size_t JIT_CAP_FLOOR = 64ULL << 20;
+[[maybe_unused]] constexpr size_t JIT_CAP_FLOOR = 64ULL << 20;
 // Shorter still, a cache holding more than this is cleared and gives the rest back: a large
 // game held ~160 MiB in each of three caches when a new area's textures ran it out.
-constexpr size_t JIT_RELEASE_CAP = 96ULL << 20;
+[[maybe_unused]] constexpr size_t JIT_RELEASE_CAP = 96ULL << 20;
 // With Permafrost the JIT gives way only once it falls behind: a cold guest page costs a
 // read of ~0.6 ms when touched again, a cleared cache recompiles the game's hot code. At
 // 768 MiB, inside Permafrost's band, a world entry froze the caches at 64 MiB with 460
@@ -274,13 +274,17 @@ void SessionMemory::Tick(u32 tick, bool menu_open) {
         // and is cleared when it fills them. Shorter, the larger caches are cleared and
         // give memory back. Recompiling costs less than running out.
         const JitMarks jit = CurrentJitMarks();
-        if (headroom < jit.release && !Dynarmic::CodeCacheCapReleases()) {
-            Dynarmic::SetCodeCacheCap(JIT_RELEASE_CAP, true);
+        const size_t jit_floor = static_cast<size_t>(config.jit_cap_floor_mib) << 20;
+        const size_t jit_release = static_cast<size_t>(config.jit_release_cap_mib) << 20;
+        if (!config.jit_page_reuse && jit_release != 0 && headroom < jit.release &&
+            !Dynarmic::CodeCacheCapReleases()) {
+            Dynarmic::SetCodeCacheCap(jit_release, true);
             WriteDiag("JIT code caches give memory back past " +
-                      std::to_string(JIT_RELEASE_CAP >> 20) + " MiB | " + MemoryReport());
+                      std::to_string(jit_release >> 20) + " MiB | " + MemoryReport());
         } else if (headroom < jit.stop && Dynarmic::CodeCacheCap() == 0) {
-            Dynarmic::SetCodeCacheCap(JIT_CAP_FLOOR);
-            WriteDiag("JIT code caches stop growing | " + MemoryReport());
+            Dynarmic::SetCodeCacheCap(jit_floor);
+            WriteDiag("JIT code caches stop growing (floor " + std::to_string(jit_floor >> 20) +
+                      " MiB) | " + MemoryReport());
         } else if (headroom >= jit.uncap && Dynarmic::CodeCacheCap() != 0) {
             // A load burst is over and the caches it froze would otherwise stay frozen
             // for the whole session, clearing and recompiling the game's hot code.
