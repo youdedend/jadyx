@@ -1,26 +1,38 @@
 # SPDX-FileCopyrightText: Copyright 2026 Jadyx Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Builds a ready-to-sideload UWP .appx for performance A/B testing on Xbox Series X|S.
-# Works on forks with zero secrets (mints a self-signed CN=JadyxDev test cert automatically when
-# JADYX_PFX_BASE64 / JADYX_PFX_PASSWORD are not configured) and optionally bakes custom boot.cfg
-# lines into a standalone per-setting .appx.
+# Builds a ready-to-sideload UWP .appx under its own unique package name & dashboard tile so it
+# installs cleanly side-by-side with original Jadyx, Jadyx Canary, and other test builds.
+#
+# Fast build modes:
+#   - Normal build (repack_from_run empty): inherits the default branch's sccache/CPM/OpenSSL/Mesa
+#     caches (~5-8 min incremental compile for small C++ edits).
+#   - Instant repack (repack_from_run = <previous run id>): skips compiling completely and repacks
+#     a new signed side-by-side .appx with custom boot.cfg / name in ~45 seconds.
 
 name: Perf Lab Build
 
 on:
   workflow_dispatch:
     inputs:
-      canary:
-        description: Install side-by-side as Jadyx Canary (keeps stock Jadyx untouched)
-        type: boolean
-        default: true
       label:
-        description: Short tag for the artifact & .appx filename (e.g. lab, t1, jit-shared, tier3-pso)
+        description: Short unique tag (e.g. test1, tier3, jit-shared) — also sets default side-by-side app name
         type: string
         default: "lab"
+      app_name:
+        description: Optional UWP Identity Name (empty auto-uses Jadyx.Lab.<label> for side-by-side install)
+        type: string
+        default: ""
+      display_name:
+        description: Optional Xbox tile name (empty auto-uses "Jadyx Lab (<label>)")
+        type: string
+        default: ""
       extra_boot_cfg:
         description: Optional comma-separated boot.cfg lines baked into this build (leave empty to use LocalState/jadyx/boot_override.cfg)
+        type: string
+        default: ""
+      repack_from_run:
+        description: Optional completed run ID to reuse compiled binaries from (skips compile — ~45s repack for config/name builds!)
         type: string
         default: ""
       lto:
@@ -34,9 +46,11 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
+    if: ${{ inputs.repack_from_run == '' }}
     uses: ./.github/workflows/build.yml
     with:
       package: false
@@ -46,32 +60,76 @@ jobs:
   package_lab:
     name: package (${{ inputs.label }})
     needs: [build]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v8
+      - name: Download binaries from current build
+        if: ${{ inputs.repack_from_run == '' }}
+        uses: actions/download-artifact@v8
         with:
           name: jadyx-build
           path: build-uwp/bin
 
-      - uses: actions/download-artifact@v8
+      - name: Download spirv_to_dxil from current build
+        if: ${{ inputs.repack_from_run == '' }}
+        uses: actions/download-artifact@v8
         with:
           name: spirv-to-dxil
           path: ${{ runner.temp }}/mesa
 
-      - name: Pack and sign lab appx
+      - name: Reuse compiled binaries from previous run (fast repack)
+        if: ${{ inputs.repack_from_run != '' }}
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPACK_FROM_RUN: ${{ inputs.repack_from_run }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force build-uwp\bin | Out-Null
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\mesa" | Out-Null
+          gh run download $env:REPACK_FROM_RUN -R $env:GITHUB_REPOSITORY -n jadyx-build -D build-uwp\bin
+          gh run download $env:REPACK_FROM_RUN -R $env:GITHUB_REPOSITORY -n spirv-to-dxil -D "$env:RUNNER_TEMP\mesa"
+          Get-ChildItem build-uwp\bin, "$env:RUNNER_TEMP\mesa" | Format-Table Name, Length
+
+      - name: Pack and sign side-by-side appx
         shell: powershell
         env:
           JADYX_PFX_BASE64: ${{ secrets.JADYX_PFX_BASE64 }}
           JADYX_PFX_PASSWORD: ${{ secrets.JADYX_PFX_PASSWORD }}
-          CANARY: ${{ inputs.canary }}
           LABEL: ${{ inputs.label }}
+          APP_NAME: ${{ inputs.app_name }}
+          DISPLAY_NAME: ${{ inputs.display_name }}
           EXTRA_BOOT_CFG: ${{ inputs.extra_boot_cfg }}
           PACKAGE_VERSION: ${{ inputs.package_version }}
+          REPACK_FROM_RUN: ${{ inputs.repack_from_run }}
         run: |
           $ErrorActionPreference = "Stop"
+          $safeLabel = ($env:LABEL -replace '[^A-Za-z0-9.-]', '-') -replace '^[.-]+|[.-]+$', ''
+          if (-not $safeLabel) { $safeLabel = "lab" }
+
+          # Always give Perf Lab builds their own unique Package Identity & Display Name so they
+          # install side-by-side with original Jadyx, Jadyx Canary, and each other.
+          $identityName = if ($env:APP_NAME -and $env:APP_NAME.Trim() -ne "") {
+              ($env:APP_NAME.Trim() -replace '[^A-Za-z0-9.-]', '')
+          } else {
+              "Jadyx.Lab.$safeLabel"
+          }
+          if ($identityName.Length -gt 50) { $identityName = $identityName.Substring(0, 50).TrimEnd('.') }
+          if ($identityName -ieq "Jadyx") { throw "Refusing to overwrite original 'Jadyx' identity; pick a unique app_name." }
+
+          $tileName = if ($env:DISPLAY_NAME -and $env:DISPLAY_NAME.Trim() -ne "") {
+              $env:DISPLAY_NAME.Trim()
+          } else {
+              "Jadyx Lab ($safeLabel)"
+          }
+
+          $proto = ("jadyx-lab-" + ($safeLabel.ToLower() -replace '[^a-z0-9-]', '-')) -replace '-+', '-'
+          $proto = $proto.TrimEnd('-')
+          if ($proto.Length -gt 39) { $proto = $proto.Substring(0, 39).TrimEnd('-') }
+
           $pfx = $null
           if ($env:JADYX_PFX_BASE64 -and $env:JADYX_PFX_PASSWORD) {
               $pfx = Join-Path $env:RUNNER_TEMP "jadyx.pfx"
@@ -86,7 +144,7 @@ jobs:
                   -KeyAlgorithm RSA `
                   -KeyLength 2048 `
                   -HashAlgorithm SHA256 `
-                  -FriendlyName "Jadyx Perf Lab" `
+                  -FriendlyName "Jadyx Lab ($safeLabel)" `
                   -CertStoreLocation "Cert:\CurrentUser\My" `
                   -NotAfter (Get-Date).AddYears(5) `
                   -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
@@ -96,9 +154,11 @@ jobs:
           $params = @{
               Library        = $true
               RequireShaders = $true
+              AppName        = $identityName
+              DisplayName    = $tileName
+              ProtocolName   = $proto
               SpirvToDxil    = Join-Path $env:RUNNER_TEMP "mesa\spirv_to_dxil.dll"
           }
-          if ($env:CANARY -eq "true") { $params.Canary = $true }
           if ($pfx) { $params.PfxPath = $pfx }
           if ($env:PACKAGE_VERSION) { $params.Version = $env:PACKAGE_VERSION }
           if ($env:EXTRA_BOOT_CFG -and $env:EXTRA_BOOT_CFG.Trim() -ne "") {
@@ -114,13 +174,10 @@ jobs:
 
           [xml]$mf = Get-Content build-uwp\package\layout\AppxManifest.xml -Raw
           $version = $mf.Package.Identity.Version
-          $safeLabel = ($env:LABEL -replace '[^A-Za-z0-9._-]', '-')
-          if (-not $safeLabel) { $safeLabel = "lab" }
-          $prefix = if ($env:CANARY -eq "true") { "JadyxCanary" } else { "Jadyx" }
 
           $out = New-Item -ItemType Directory -Force out
-          Copy-Item build-uwp\package\jadyx.appx "out\${prefix}_${safeLabel}_${version}_x64.appx"
-          Copy-Item build-uwp\package\jadyx.cer out\Jadyx.cer
+          Copy-Item build-uwp\package\jadyx.appx "out\${identityName}_${version}_x64.appx"
+          Copy-Item build-uwp\package\jadyx.cer "out\${identityName}.cer"
           if (Test-Path build-uwp\package\Microsoft.VCLibs.x64.14.00.appx) {
               Copy-Item build-uwp\package\Microsoft.VCLibs.x64.14.00.appx out\
           }
@@ -128,13 +185,16 @@ jobs:
               Copy-Item tools\xbox\perf-lab out\perf-lab-configs -Recurse
           }
           [ordered]@{
-              label          = $safeLabel
-              canary         = ($env:CANARY -eq "true")
-              version        = $version
-              branch         = $env:GITHUB_REF_NAME
-              commit         = $env:GITHUB_SHA
-              extra_boot_cfg = $env:EXTRA_BOOT_CFG
-              run            = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+              label           = $safeLabel
+              app_name        = $identityName
+              display_name    = $tileName
+              protocol        = $proto
+              version         = $version
+              branch          = $env:GITHUB_REF_NAME
+              commit          = $env:GITHUB_SHA
+              repack_from_run = $env:REPACK_FROM_RUN
+              extra_boot_cfg  = $env:EXTRA_BOOT_CFG
+              run             = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
           } | ConvertTo-Json | Set-Content -Encoding ascii out\build-info.json
           Get-ChildItem out -File | Sort-Object Name | ForEach-Object {
               "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
@@ -143,7 +203,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: jadyx-perf-${{ inputs.label }}
+          name: jadyx-lab-${{ inputs.label }}
           path: out/**
           if-no-files-found: error
           retention-days: 30
