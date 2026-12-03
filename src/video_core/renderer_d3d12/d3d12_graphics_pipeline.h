@@ -450,6 +450,11 @@ public:
     [[nodiscard]] const TessEmulationPlan& TessPlan() const noexcept {
         return tess_plan;
     }
+    /// True when Maxwell::PrimitiveTopology::Patches had no tessellation stages and the PSO
+    /// fell back to D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT (draws must bind POINTLIST, not PATCHLIST).
+    [[nodiscard]] bool PatchAsPoints() const noexcept {
+        return patch_as_points;
+    }
     /// With TessPlan().Active(): the capture PSO (vertex shader and stream output) and the control
     /// compute PSO, both built with Handle(), both null when it is.
     [[nodiscard]] ID3D12PipelineState* TessCaptureHandle() const noexcept {
@@ -671,6 +676,7 @@ private:
     std::optional<DxilDiskCache::Key> released_dxil;
     u8 released_stage_mask{};
     bool prewarmed{};      ///< GPU thread only.
+    bool patch_as_points{}; ///< Set during Build() when PATCH topology falls back to POINT.
     /// What each stage resolved its views and samplers to in the last draw (stage_view_cache=1),
     /// allocated by the first draw that uses it. GPU thread only.
     struct StageViewState;

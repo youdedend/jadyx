@@ -65,6 +65,12 @@ public:
     [[nodiscard]] static VideoCommon::TextureGcPolicy YieldPolicy() {
         return {true, false, 60, 16, 1000, 0};
     }
+    /// Opt-in ("texture_yield_evict=1"): when Permafrost is thrashing guest RAM to disk and
+    /// texture heaps exceed the cap, also evict idle costly textures and a few stale render targets
+    /// per frame so textures give memory back to emulated DRAM instead of stalling at <1 FPS.
+    [[nodiscard]] static VideoCommon::TextureGcPolicy YieldAggressivePolicy() {
+        return {true, true, 60, 24, 2000, 4};
+    }
 private:
     CachePressure app{}, gpu{};
 };

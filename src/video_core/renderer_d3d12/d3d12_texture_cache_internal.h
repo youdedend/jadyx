@@ -161,6 +161,8 @@ inline std::atomic<u64> texture_memory_cap{0};
 inline std::atomic<u64> texture_memory_line{0};
 /// The memory coordinator asked the textures to give way (SetTextureYield).
 inline std::atomic<bool> texture_yield{false};
+/// Opt-in ("texture_yield_evict=1"): allow aggressive/RT eviction during texture_yield when over cap.
+inline std::atomic<bool> texture_yield_evict{false};
 /// Published each frame for the memory coordinator: texture heap bytes and the cap they ran with.
 inline std::atomic<u64> texture_heap_published{0};
 inline std::atomic<u64> texture_cap_published{0};

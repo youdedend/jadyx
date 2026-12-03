@@ -181,6 +181,10 @@ void SetTextureYield(bool yield) {
     texture_yield.store(yield, std::memory_order_relaxed);
 }
 
+void SetTextureYieldEvict(bool enabled) {
+    texture_yield_evict.store(enabled, std::memory_order_relaxed);
+}
+
 void GetTextureMemoryUse(u64& heap_bytes, u64& cap) {
     heap_bytes = texture_heap_published.load(std::memory_order_relaxed);
     cap = texture_cap_published.load(std::memory_order_relaxed);
@@ -522,8 +526,16 @@ std::optional<VideoCommon::TextureGcPolicy> TextureCacheRuntime::GetTextureGcPol
     // short: they decode again from guest memory when used, and render targets are kept.
     CachePressure level = pressure_level;
     // Yielding to the guest: below Critical the yield's shorter age applies, over the cap or not.
-    if (level < CachePressure::Critical && texture_yield.load(std::memory_order_relaxed)) {
-        return CachePressureController::YieldPolicy();
+    // With opt-in texture_yield_evict=1, also allow aggressive/RT eviction when over the cap
+    // (including at Critical) so textures cannot starve emulated DRAM into <1 FPS disk thrashing.
+    if (texture_yield.load(std::memory_order_relaxed)) {
+        if (over_texture_cap && texture_yield_evict.load(std::memory_order_relaxed) &&
+            level < CachePressure::Emergency) {
+            return CachePressureController::YieldAggressivePolicy();
+        }
+        if (level < CachePressure::Critical) {
+            return CachePressureController::YieldPolicy();
+        }
     }
     if (level == CachePressure::Normal && over_texture_cap) {
         level = CachePressure::Pressure;

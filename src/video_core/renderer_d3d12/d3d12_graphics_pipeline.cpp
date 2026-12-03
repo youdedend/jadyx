@@ -1688,6 +1688,7 @@ D3D12_GRAPHICS_PIPELINE_STATE_DESC GraphicsPipeline::Describe(
         const Common::BugTracker::TapMute bug_tracker_mute;
         LOG_WARNING(Render, "D3D12: patch topology without tessellation, using points");
         desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
+        patch_as_points = true;
     }
 
     const auto polygon_mode = FixedPipelineState::UnpackPolygonMode(state.polygon_mode);

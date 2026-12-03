@@ -456,6 +456,12 @@ static void ParseBootConfigPath(const std::string& file_path, BootConfig& config
                           (config.async_buffer_gc ? "on" : "off"));
                 continue;
             }
+            if (line == "texture_yield_evict=0" || line == "texture_yield_evict=1") {
+                config.texture_yield_evict = line.back() == '1';
+                WriteDiag(std::string("boot.cfg: texture yield aggressive eviction ") +
+                          (config.texture_yield_evict ? "on" : "off"));
+                continue;
+            }
             if (line.starts_with("guest_clock_scale=")) {
                 const std::string_view value = std::string_view{line}.substr(18);
                 u32 parsed{};

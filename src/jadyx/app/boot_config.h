@@ -204,6 +204,9 @@ struct BootConfig {
     bool geo_oob_fix{false};
     /// Skip synchronous GPU->CPU buffer readback stalls during buffer cache GC ("async_buffer_gc=1").
     bool async_buffer_gc{false};
+    /// Opt-in ("texture_yield_evict=1"): allow aggressive/RT texture eviction when Permafrost is
+    /// thrashing and textures exceed their cap (prevents <1 FPS RAM death spiral in heavy games).
+    bool texture_yield_evict{false};
     u32 geo_hunt_check_kb{};
     u32 geo_hunt_upload_kb{};
     /// On by default ("precise_writes=0" or the glitch hunt page turns it off): CPU writes into a

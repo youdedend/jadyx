@@ -218,10 +218,13 @@ void RasterizerD3D12::BindDrawState(const GraphicsPipeline& pipeline,
     SetGraphicsRootArguments(cmd, pipeline, bindings, params);
 
     // Emulated tessellation sets its own topologies (TessEmulation).
+    // When patch topology had no tessellation stages, the PSO was built as POINT, so binding
+    // PATCHLIST would violate D3D12 rules and hang the Xbox GPU (DXGI_ERROR_DEVICE_HUNG).
     const bool emulates_tess = pipeline.TessPlan().Active();
     const D3D12_PRIMITIVE_TOPOLOGY d3d_topology =
-        emulates_tess ? command_state.topology
-                      : MaxwellToD3D12::PrimitiveTopology(topology, regs.patch_vertices);
+        emulates_tess            ? command_state.topology
+        : pipeline.PatchAsPoints() ? D3D_PRIMITIVE_TOPOLOGY_POINTLIST
+                                 : MaxwellToD3D12::PrimitiveTopology(topology, regs.patch_vertices);
     if (!command_state.valid || command_state.topology != d3d_topology) {
         cmd->IASetPrimitiveTopology(d3d_topology);
         command_state.topology = d3d_topology;

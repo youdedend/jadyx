@@ -860,6 +860,8 @@ void SetTextureMemoryCap(u64 bytes);
 void SetTextureMemoryLine(u64 bytes);
 /// The memory coordinator: the textures give way (idle ones evicted sooner, drained heaps freed).
 void SetTextureYield(bool yield);
+/// Opt-in ("texture_yield_evict=1"): allow aggressive/RT eviction during texture_yield when over cap.
+void SetTextureYieldEvict(bool enabled);
 /// The texture heaps and this frame's cap, as of the last frame.
 void GetTextureMemoryUse(u64& heap_bytes, u64& cap);
 /// One-shot diagnostic: compare the first GPU BC3 result with the existing CPU pipeline.
