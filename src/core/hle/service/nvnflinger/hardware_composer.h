@@ -14,6 +14,10 @@
 #include "core/hle/service/nvnflinger/buffer_item.h"
 #include "core/hle/service/nvnflinger/display.h"
 
+namespace Core::Timing {
+class CoreTiming;
+}
+
 namespace Service::Nvidia::Devices {
 class nvdisp_disp0;
 }
@@ -28,7 +32,8 @@ public:
     ~HardwareComposer();
 
     u32 ComposeLocked(f32* out_speed_scale, Display& display,
-                      Nvidia::Devices::nvdisp_disp0& nvdisp);
+                      Nvidia::Devices::nvdisp_disp0& nvdisp,
+                      Core::Timing::CoreTiming* core_timing = nullptr);
     void RemoveLayerLocked(Display& display, ConsumerId consumer_id);
 
 private:

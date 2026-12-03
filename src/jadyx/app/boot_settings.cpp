@@ -134,6 +134,7 @@ void ApplyGameGraphics(Core::System& system, const BootConfig& config, const Gam
     }
     const u32 clock_percent = config.guest_clock_percent.value_or(game.slow_guest_clock ? SlowGuestClockPercent : 100);
     system.CoreTiming().SetGuestClockPercent(clock_percent);
+    system.CoreTiming().SetElasticClockEnabled(config.elastic_clock);
     const bool exact_gpu_reads = config.exact_gpu_reads.value_or(game.exact_gpu_reads);
     VideoCore::SetExactGpuReads(exact_gpu_reads);
     // Read by the texture cache at its next frame: in game it reloads the misread arrays the new

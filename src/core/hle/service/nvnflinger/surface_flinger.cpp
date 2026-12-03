@@ -45,7 +45,8 @@ bool SurfaceFlinger::ComposeDisplay(s32* out_swap_interval, f32* out_compose_spe
 
     *out_swap_interval =
         m_composer.ComposeLocked(out_compose_speed_scale, *display,
-                                 *nvdrv->GetDevice<Nvidia::Devices::nvdisp_disp0>(disp_fd));
+                                 *nvdrv->GetDevice<Nvidia::Devices::nvdisp_disp0>(disp_fd),
+                                 &m_system.CoreTiming());
     return true;
 }
 

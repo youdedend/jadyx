@@ -444,6 +444,12 @@ static void ParseBootConfigPath(const std::string& file_path, BootConfig& config
                 continue;
             }
             // Outside the chain below, which is at the compiler's nesting limit.
+            if (line == "elastic_clock=0" || line == "elastic_clock=1") {
+                config.elastic_clock = line.back() == '1';
+                WriteDiag(std::string("boot.cfg: adaptive elastic guest clock ") +
+                          (config.elastic_clock ? "on" : "off"));
+                continue;
+            }
             if (line.starts_with("guest_clock_scale=")) {
                 const std::string_view value = std::string_view{line}.substr(18);
                 u32 parsed{};
