@@ -51,6 +51,7 @@ void SetGpuUnswizzle(bool enabled); // d3d12_texture_cache.h
 void SetTextureMemoryCap(u64 bytes); // d3d12_texture_cache.h
 void SetTextureMemoryLine(u64 bytes); // d3d12_texture_cache.h
 void SetTextureYield(bool yield); // d3d12_texture_cache.h
+void SetTextureYieldEvict(bool enabled); // d3d12_texture_cache.h
 void GetTextureMemoryUse(u64& heap_bytes, u64& cap); // d3d12_texture_cache.h
 void SetHeapCompaction(u64 bytes_per_frame); // d3d12_texture_cache.h
 void SetArrayOwnMemory(bool enabled); // d3d12_texture_cache.h
