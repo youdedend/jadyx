@@ -1,0 +1,149 @@
+# SPDX-FileCopyrightText: Copyright 2026 Jadyx Project
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Builds a ready-to-sideload UWP .appx for performance A/B testing on Xbox Series X|S.
+# Works on forks with zero secrets (mints a self-signed CN=JadyxDev test cert automatically when
+# JADYX_PFX_BASE64 / JADYX_PFX_PASSWORD are not configured) and optionally bakes custom boot.cfg
+# lines into a standalone per-setting .appx.
+
+name: Perf Lab Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      canary:
+        description: Install side-by-side as Jadyx Canary (keeps stock Jadyx untouched)
+        type: boolean
+        default: true
+      label:
+        description: Short tag for the artifact & .appx filename (e.g. lab, t1, jit-shared, tier3-pso)
+        type: string
+        default: "lab"
+      extra_boot_cfg:
+        description: Optional comma-separated boot.cfg lines baked into this build (leave empty to use LocalState/jadyx/boot_override.cfg)
+        type: string
+        default: ""
+      lto:
+        description: Enable link-time optimization (slower build, fastest runtime)
+        type: boolean
+        default: false
+      package_version:
+        description: Optional package version MAJOR.MINOR.BUILD.REVISION (empty keeps manifest version)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      package: false
+      lto: ${{ inputs.lto }}
+    secrets: inherit
+
+  package_lab:
+    name: package (${{ inputs.label }})
+    needs: [build]
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: jadyx-build
+          path: build-uwp/bin
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: spirv-to-dxil
+          path: ${{ runner.temp }}/mesa
+
+      - name: Pack and sign lab appx
+        shell: powershell
+        env:
+          JADYX_PFX_BASE64: ${{ secrets.JADYX_PFX_BASE64 }}
+          JADYX_PFX_PASSWORD: ${{ secrets.JADYX_PFX_PASSWORD }}
+          CANARY: ${{ inputs.canary }}
+          LABEL: ${{ inputs.label }}
+          EXTRA_BOOT_CFG: ${{ inputs.extra_boot_cfg }}
+          PACKAGE_VERSION: ${{ inputs.package_version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pfx = $null
+          if ($env:JADYX_PFX_BASE64 -and $env:JADYX_PFX_PASSWORD) {
+              $pfx = Join-Path $env:RUNNER_TEMP "jadyx.pfx"
+              $base64 = $env:JADYX_PFX_BASE64 -replace '[^A-Za-z0-9+/=]', ''
+              [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($base64))
+              Write-Host "Signing with repository PFX secret"
+          } else {
+              Write-Host "No PFX secret configured; minting self-signed CN=JadyxDev test certificate"
+              $cert = New-SelfSignedCertificate -Type Custom `
+                  -Subject "CN=JadyxDev" `
+                  -KeyUsage DigitalSignature `
+                  -KeyAlgorithm RSA `
+                  -KeyLength 2048 `
+                  -HashAlgorithm SHA256 `
+                  -FriendlyName "Jadyx Perf Lab" `
+                  -CertStoreLocation "Cert:\CurrentUser\My" `
+                  -NotAfter (Get-Date).AddYears(5) `
+                  -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+              Write-Host "Minted cert thumbprint: $($cert.Thumbprint)"
+          }
+
+          $params = @{
+              Library        = $true
+              RequireShaders = $true
+              SpirvToDxil    = Join-Path $env:RUNNER_TEMP "mesa\spirv_to_dxil.dll"
+          }
+          if ($env:CANARY -eq "true") { $params.Canary = $true }
+          if ($pfx) { $params.PfxPath = $pfx }
+          if ($env:PACKAGE_VERSION) { $params.Version = $env:PACKAGE_VERSION }
+          if ($env:EXTRA_BOOT_CFG -and $env:EXTRA_BOOT_CFG.Trim() -ne "") {
+              $lines = @($env:EXTRA_BOOT_CFG -split '[,\r\n]+' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+              if ($lines.Count -gt 0) { $params.BootCfg = $lines }
+          }
+
+          try {
+              & tools\xbox\package-appx.ps1 @params
+          } finally {
+              if ($pfx -and (Test-Path $pfx)) { Remove-Item $pfx -Force }
+          }
+
+          [xml]$mf = Get-Content build-uwp\package\layout\AppxManifest.xml -Raw
+          $version = $mf.Package.Identity.Version
+          $safeLabel = ($env:LABEL -replace '[^A-Za-z0-9._-]', '-')
+          if (-not $safeLabel) { $safeLabel = "lab" }
+          $prefix = if ($env:CANARY -eq "true") { "JadyxCanary" } else { "Jadyx" }
+
+          $out = New-Item -ItemType Directory -Force out
+          Copy-Item build-uwp\package\jadyx.appx "out\${prefix}_${safeLabel}_${version}_x64.appx"
+          Copy-Item build-uwp\package\jadyx.cer out\Jadyx.cer
+          if (Test-Path build-uwp\package\Microsoft.VCLibs.x64.14.00.appx) {
+              Copy-Item build-uwp\package\Microsoft.VCLibs.x64.14.00.appx out\
+          }
+          if (Test-Path tools\xbox\perf-lab) {
+              Copy-Item tools\xbox\perf-lab out\perf-lab-configs -Recurse
+          }
+          [ordered]@{
+              label          = $safeLabel
+              canary         = ($env:CANARY -eq "true")
+              version        = $version
+              branch         = $env:GITHUB_REF_NAME
+              commit         = $env:GITHUB_SHA
+              extra_boot_cfg = $env:EXTRA_BOOT_CFG
+              run            = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          } | ConvertTo-Json | Set-Content -Encoding ascii out\build-info.json
+          Get-ChildItem out -File | Sort-Object Name | ForEach-Object {
+              "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content -Encoding ascii out\SHA256SUMS.txt
+          Get-ChildItem out | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jadyx-perf-${{ inputs.label }}
+          path: out/**
+          if-no-files-found: error
+          retention-days: 30
