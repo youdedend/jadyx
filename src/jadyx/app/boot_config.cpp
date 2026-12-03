@@ -382,6 +382,40 @@ static void ParseBootConfigPath(const std::string& file_path, BootConfig& config
                 WriteDiag("boot.cfg: JIT code locked through exec view");
                 continue;
             }
+            if (line == "jit_page_reuse=0" || line == "jit_page_reuse=1") {
+                config.jit_page_reuse = line.back() == '1';
+                WriteDiag(std::string("boot.cfg: JIT page reuse ") +
+                          (config.jit_page_reuse ? "on" : "off"));
+                continue;
+            }
+            if (line.starts_with("jit_cap_floor_mib=")) {
+                const std::string_view value = std::string_view{line}.substr(18);
+                u32 parsed{};
+                const auto result =
+                    std::from_chars(value.data(), value.data() + value.size(), parsed);
+                if (result.ec == std::errc{} && result.ptr == value.data() + value.size() &&
+                    parsed >= 32 && parsed <= 512) {
+                    config.jit_cap_floor_mib = parsed;
+                    WriteDiag("boot.cfg: JIT cap floor " + std::to_string(parsed) + " MiB");
+                } else {
+                    WriteDiag("boot.cfg: invalid jit_cap_floor_mib (32-512), ignored");
+                }
+                continue;
+            }
+            if (line.starts_with("jit_release_cap_mib=")) {
+                const std::string_view value = std::string_view{line}.substr(20);
+                u32 parsed{};
+                const auto result =
+                    std::from_chars(value.data(), value.data() + value.size(), parsed);
+                if (result.ec == std::errc{} && result.ptr == value.data() + value.size() &&
+                    parsed <= 512) {
+                    config.jit_release_cap_mib = parsed;
+                    WriteDiag("boot.cfg: JIT release cap " + std::to_string(parsed) + " MiB");
+                } else {
+                    WriteDiag("boot.cfg: invalid jit_release_cap_mib (0-512), ignored");
+                }
+                continue;
+            }
             // Outside the chain below, which is at the compiler's nesting limit.
             if (line.starts_with("guest_clock_scale=")) {
                 const std::string_view value = std::string_view{line}.substr(18);

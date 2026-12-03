@@ -23,6 +23,11 @@ void SetCodeCacheCap(std::size_t bytes, bool release = false) noexcept;
 [[nodiscard]] std::size_t CodeCacheCap() noexcept;
 [[nodiscard]] bool CodeCacheCapReleases() noexcept;
 
+/// Keeps committed JIT code pages warm across cache clears instead of forcing early shrinks and
+/// decommits ("jit_page_reuse=1", ported from eden-uwp 0.4.0.8 uwp_jit_page_reuse). Default off.
+void SetCodePageReuse(bool enabled) noexcept;
+[[nodiscard]] bool CodePageReuse() noexcept;
+
 /// Whether code caches created from now on may map their memory twice, executable where code runs
 /// and writable where it is emitted, so W^X costs no page protection change per compiled block.
 /// Only used where the runtime passes a one-time probe; otherwise caches use paged W^X. Default on.

@@ -82,6 +82,8 @@ std::atomic<size_t> s_code_cache_cap{SIZE_MAX};
 std::atomic<size_t> s_code_cache_cap_epoch{0};
 /// SetCodeCacheCap's release: caches past the cap are cleared and give the memory past it back.
 std::atomic_bool s_code_cache_release{false};
+/// Keep committed JIT code pages warm across clears without decommitting ("jit_page_reuse=1").
+std::atomic_bool s_code_page_reuse{false};
 /// What a capped cache may still emit past the pages it had committed: one block's worth
 /// (MINIMUM_REMAINING_CODESIZE) and its commit ahead, so it is not cleared on the spot, plus
 /// room for an area's new code. With 2 MiB a cache holding a large prewarm filled up within the
@@ -124,6 +126,15 @@ size_t CodeCacheCap() noexcept {
 
 bool CodeCacheCapReleases() noexcept {
     return s_code_cache_release.load(std::memory_order_relaxed);
+}
+
+void SetCodePageReuse(bool enabled) noexcept {
+    s_code_page_reuse.store(enabled, std::memory_order_relaxed);
+    s_code_cache_cap_epoch.fetch_add(1, std::memory_order_release);
+}
+
+bool CodePageReuse() noexcept {
+    return s_code_page_reuse.load(std::memory_order_relaxed);
 }
 
 void SetLockedCode(bool enabled) noexcept {
@@ -1185,7 +1196,8 @@ void BlockOfCode::ClearCache() {
 // chunk), keeping the prelude. Nothing there holds code any more: ClearCache restarted emission at
 // code_begin and returned the paged W^X pages past it to RW.
 void BlockOfCode::ReleaseMemoryPastCap() {
-    if (!s_code_cache_release.load(std::memory_order_relaxed)) {
+    if (s_code_page_reuse.load(std::memory_order_relaxed) ||
+        !s_code_cache_release.load(std::memory_order_relaxed)) {
         return;
     }
     const size_t cap = ScaledCap();
@@ -1218,6 +1230,9 @@ size_t BlockOfCode::CapEnd(size_t cap) const {
 #endif
     if (cap == SIZE_MAX) {
         return SIZE_MAX;
+    }
+    if (s_code_page_reuse.load(std::memory_order_relaxed)) {
+        return std::max(cap, committed);
     }
     return s_code_cache_release.load(std::memory_order_relaxed) ? cap : std::max(cap, committed + CAP_SLACK);
 }
@@ -1258,7 +1273,8 @@ size_t BlockOfCode::SpaceRemaining() const {
     }
 #if defined(_WIN32) && defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
     // A releasing cap clears a cache holding more than it allows even where its code would fit.
-    if (cap_end != SIZE_MAX && committed_size > cap_end + CODE_CHUNK_SIZE && !release_failed &&
+    if (!s_code_page_reuse.load(std::memory_order_relaxed) &&
+        cap_end != SIZE_MAX && committed_size > cap_end + CODE_CHUNK_SIZE && !release_failed &&
         s_code_cache_release.load(std::memory_order_relaxed)) {
         return 0;
     }
