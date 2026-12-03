@@ -899,15 +899,20 @@ int RunHeadlessBoot(const std::string& launch_path, const BootSurface& surface,
             PublishStatsOverlay(settings.show_performance_stats, settings.stats);
         }
     } overlay_restore{mii_editor};
-    if (!config.log_filter.empty()) {
-        Settings::values.log_filter = config.log_filter;
-    }
+    Settings::values.log_filter = config.log_filter.empty() ? std::string{"*:Info"} : config.log_filter;
     Common::Log::Initialize();
+    {
+        Common::Log::Filter filter{};
+        filter.ParseFilterString(Settings::values.log_filter.GetValue());
+        Common::Log::SetGlobalFilter(filter);
+    }
     if (config.bug_tracker) {
         // Idempotent: the library launches several games in one process.
         Common::BugTracker::Install(Common::FS::GetEdenPath(Common::FS::EdenPath::LogDir),
                                   std::string(Common::g_build_fullname) + " (" +
                                       Common::g_scm_desc + ")");
+    } else {
+        Common::BugTracker::Shutdown();
     }
     if (config.rom_storage_checks)
         return RunRomStorageGate(config.rom_storage_checks == 2, WriteDiag) ? 0 : 15;

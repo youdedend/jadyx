@@ -384,6 +384,8 @@ struct BootConfig {
     std::string game;
     /// Eden's log filter (e.g. "*:Info HW.GPU:Debug"); empty keeps the default.
     std::string log_filter;
+    /// Flush every log line to disk immediately ("log_flush_line=0" buffers writes).
+    bool log_flush_line{true};
     /// Graphics bugs, unsupported features and every UNIMPLEMENTED/assert, deduplicated and
     /// counted in LocalState/jadyx/log/jadyx_graphics_bugs.{log,json} ("bug_tracker=0" disables it).
     bool bug_tracker{true};
@@ -509,5 +511,9 @@ void UseGameAdvancedGraphics(BootConfig& config, u64 program_id);
 /// Applies install_path's boot.cfg, when there is one, to `config`. Some keys take effect right here
 /// (the ones with no field in BootConfig).
 void ParseBootConfigFile(const std::string& install_path, BootConfig& config);
+
+/// Applies optional writable LocalState override files (`boot_override.cfg` and
+/// `jadyx/boot_override.cfg`) on top of `config`, for rapid 1-by-1 performance testing.
+void ParseBootConfigOverride(const std::string& local_path, BootConfig& config);
 
 } // namespace Jadyx

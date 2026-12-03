@@ -41,7 +41,7 @@ void UseGameAdvancedGraphics(BootConfig& config, u64 program_id) {
     config.console_mode = advanced.console_mode;
 }
 
-void ParseBootConfigFile(const std::string& install_path, BootConfig& config) {
+static void ParseBootConfigPath(const std::string& file_path, BootConfig& config, bool log_loaded) {
         // Memory keys: their own chain, ahead of the one below, which is as deep as
         // MSVC lets an else-if chain nest.
         const auto parse_memory_key = [&config](const std::string& line) {
@@ -320,8 +320,68 @@ void ParseBootConfigFile(const std::string& install_path, BootConfig& config) {
                 WriteDiag("boot.cfg: IGNORED unknown render key " + line);
             }
         };
-        std::ifstream cfg{install_path + "\\boot.cfg"};
+        std::ifstream cfg{file_path};
+        if (!cfg.is_open()) {
+            return;
+        }
+        if (log_loaded) {
+            WriteDiag("boot_override.cfg: loaded " + file_path);
+        }
+        bool first_line = true;
         for (std::string line; std::getline(cfg, line);) {
+            if (first_line) {
+                first_line = false;
+                if (line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF &&
+                    static_cast<unsigned char>(line[1]) == 0xBB &&
+                    static_cast<unsigned char>(line[2]) == 0xBF) {
+                    line.erase(0, 3);
+                }
+            }
+            while (!line.empty() &&
+                   (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
+                line.pop_back();
+            }
+            const std::size_t first = line.find_first_not_of(" \t");
+            if (first == std::string::npos) {
+                continue;
+            }
+            if (first > 0) {
+                line.erase(0, first);
+            }
+            if (line[0] == '#' || line[0] == ';') {
+                continue;
+            }
+            if (line == "log_flush_line=0" || line == "log_flush_line=1") {
+                config.log_flush_line = line.back() == '1';
+                WriteDiag(std::string("boot.cfg: log flush per line ") +
+                          (config.log_flush_line ? "on" : "off"));
+                continue;
+            }
+            if (line == "bug_tracker=1") {
+                config.bug_tracker = true;
+                WriteDiag("boot.cfg: bug tracker on");
+                continue;
+            }
+            if (line == "geo_oob=1") {
+                config.geo_oob = true;
+                WriteDiag("boot.cfg: out-of-range index check on");
+                continue;
+            }
+            if (line == "geo_oob_fix=1") {
+                config.geo_oob_fix = true;
+                WriteDiag("boot.cfg: out-of-range triangle fix on");
+                continue;
+            }
+            if (line == "jit_lock_code=1") {
+                config.jit_lock_code = true;
+                WriteDiag("boot.cfg: JIT code memory locked");
+                continue;
+            }
+            if (line == "jit_lock_exec=1") {
+                config.jit_lock_exec = true;
+                WriteDiag("boot.cfg: JIT code locked through exec view");
+                continue;
+            }
             // Outside the chain below, which is at the compiler's nesting limit.
             if (line.starts_with("guest_clock_scale=")) {
                 const std::string_view value = std::string_view{line}.substr(18);
@@ -1153,6 +1213,15 @@ void ParseBootConfigFile(const std::string& install_path, BootConfig& config) {
                 WriteDiag("boot.cfg: game " + config.game);
             }
         }
+}
+
+void ParseBootConfigFile(const std::string& install_path, BootConfig& config) {
+    ParseBootConfigPath(install_path + "\\boot.cfg", config, false);
+}
+
+void ParseBootConfigOverride(const std::string& local_path, BootConfig& config) {
+    ParseBootConfigPath(local_path + "\\boot_override.cfg", config, true);
+    ParseBootConfigPath(local_path + "\\jadyx\\boot_override.cfg", config, true);
 }
 
 } // namespace Jadyx

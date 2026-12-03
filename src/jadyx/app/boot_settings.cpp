@@ -217,6 +217,10 @@ void ApplyBootConfig(const BootConfig& config, const BootSurface& surface, bool 
     Common::Windows::SetCpuPin(config.cpu_pin);
     if (config.cpu_probe) Jadyx::RunCpuProbe(WriteDiag);
     ApplyHeadlessBootSettings(config.null_renderer ? BootSurface{} : surface);
+    Settings::values.log_flush_line = config.log_flush_line;
+    if (!config.log_flush_line) {
+        WriteDiag("step: log flush per line off");
+    }
     // After the System settings, which turn the overlay on when the player has it on.
     if (mii_editor) VideoCore::performance_overlay_enabled.store(false, std::memory_order_relaxed);
     if (config.null_audio) {

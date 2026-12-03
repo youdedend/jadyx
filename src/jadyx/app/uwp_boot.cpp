@@ -176,22 +176,54 @@ Jadyx::BootSurface ReadWindowSurface(const CoreWindow& window) {
     return surface;
 }
 
-/// What boot.cfg says about the library and the output size, read again for each session.
-LaunchConfig ReadLaunchConfig(const std::filesystem::path& install) {
+/// What boot.cfg (and optional LocalState boot_override.cfg) says about the library and output size,
+/// read again for each session.
+LaunchConfig ReadLaunchConfig(const std::filesystem::path& install,
+                              const std::filesystem::path& local) {
     LaunchConfig cfg;
-    std::ifstream file{install / L"boot.cfg"};
-    for (std::string line; std::getline(file, line);) {
-        if (line == "library=1") cfg.show_library = true;
-        else if (line.starts_with("library_pick=")) cfg.library_pick = line.substr(13);
-        else if (line == "output=4k") cfg.output_4k = true;
-        else if (line == "output=1080p") cfg.output_1080p = true;
-        // The same keys the boot reads (BootConfig), here only for the output size.
-        else if (line.starts_with("upscaling=")) cfg.upscaling = Jadyx::ParseUpscaling(line.substr(10));
-        else if (line == "frame_gen=off") cfg.frame_gen = false;
-        else if (line == "frame_gen=auto" || line == "frame_gen=30" || line == "frame_gen=60")
-            cfg.frame_gen = true;
-        else if (line == "debug_layer=1" || line == "dred=1") cfg.d3d12_diagnostics = true;
-    }
+    const auto parse_file = [&cfg](const std::filesystem::path& path) {
+        std::ifstream file{path};
+        if (!file.is_open()) return;
+        bool first_line = true;
+        for (std::string line; std::getline(file, line);) {
+            if (first_line) {
+                first_line = false;
+                if (line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF &&
+                    static_cast<unsigned char>(line[1]) == 0xBB &&
+                    static_cast<unsigned char>(line[2]) == 0xBF) {
+                    line.erase(0, 3);
+                }
+            }
+            while (!line.empty() &&
+                   (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
+                line.pop_back();
+            }
+            const std::size_t first = line.find_first_not_of(" \t");
+            if (first == std::string::npos) continue;
+            if (first > 0) line.erase(0, first);
+            if (line[0] == '#' || line[0] == ';') continue;
+
+            if (line == "library=1") cfg.show_library = true;
+            else if (line.starts_with("library_pick=")) cfg.library_pick = line.substr(13);
+            else if (line == "output=4k") {
+                cfg.output_4k = true;
+                cfg.output_1080p = false;
+            } else if (line == "output=1080p") {
+                cfg.output_1080p = true;
+                cfg.output_4k = false;
+            }
+            // The same keys the boot reads (BootConfig), here only for the output size.
+            else if (line.starts_with("upscaling="))
+                cfg.upscaling = Jadyx::ParseUpscaling(line.substr(10));
+            else if (line == "frame_gen=off") cfg.frame_gen = false;
+            else if (line == "frame_gen=auto" || line == "frame_gen=30" || line == "frame_gen=60")
+                cfg.frame_gen = true;
+            else if (line == "debug_layer=1" || line == "dred=1") cfg.d3d12_diagnostics = true;
+        }
+    };
+    parse_file(install / L"boot.cfg");
+    parse_file(local / L"boot_override.cfg");
+    parse_file(local / L"jadyx" / L"boot_override.cfg");
     return cfg;
 }
 
@@ -259,7 +291,9 @@ bool ChooseLaunch(const Jadyx::BootSurface& surface, u32 session, std::string& l
     try {
         const auto install = std::filesystem::path{
             Windows::ApplicationModel::Package::Current().InstalledLocation().Path().c_str()};
-        LaunchConfig cfg = ReadLaunchConfig(install);
+        const auto local = std::filesystem::path{
+            Windows::Storage::ApplicationData::Current().LocalFolder().Path().c_str()};
+        LaunchConfig cfg = ReadLaunchConfig(install, local);
         if (!link_pick.empty()) cfg.show_library = true;
         choice.show_library = cfg.show_library;
 
@@ -277,8 +311,6 @@ bool ChooseLaunch(const Jadyx::BootSurface& surface, u32 session, std::string& l
                 WriteDiag("memory map: " + LargestAllocations());
             }
             library_active = true;
-            const auto local = std::filesystem::path{
-                Windows::Storage::ApplicationData::Current().LocalFolder().Path().c_str()};
             WriteDiag("library: scanning LocalState/games; waiting for user selection");
             const std::string_view pick = !link_pick.empty() ? link_pick
                 : session <= 2 && library_error.empty()     ? std::string_view{cfg.library_pick}
@@ -293,6 +325,12 @@ bool ChooseLaunch(const Jadyx::BootSurface& surface, u32 session, std::string& l
             }
             WriteDiag("library: selected " + *choice.library_game);
             library_error.clear();
+            // Re-read boot_override.cfg right before launching so swapping it on the Library screen
+            // immediately applies output/upscaling/frame_gen overrides without restarting the app.
+            cfg = ReadLaunchConfig(install, local);
+            library_surface = surface;
+            if (cfg.output_4k) library_surface = ScreenSurface(surface, session);
+            if (cfg.output_1080p) library_surface = {surface.core_window, 1920, 1080};
             // The window is never left blank while the game loads. Diagnostic sessions skip it:
             // enabling the debug layer or DRED with its device alive gets every device removed.
             if (cfg.d3d12_diagnostics) {
@@ -340,6 +378,7 @@ void RunBootWorker(const Jadyx::BootSurface& surface, const std::optional<std::s
         ParseBootConfigFile(install_path, config);
         const std::string local_path = winrt::to_string(
             Windows::Storage::ApplicationData::Current().LocalFolder().Path());
+        ParseBootConfigOverride(local_path, config);
         SeedUserData(std::filesystem::path{winrt::to_hstring(install_path).c_str()},
                      std::filesystem::path{winrt::to_hstring(local_path).c_str()});
         if (library_game) {
