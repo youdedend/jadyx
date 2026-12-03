@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <deque>
 #include <filesystem>
 #include <memory>
@@ -314,8 +315,38 @@ private:
     bool loading_screen{};
     u64 loading_screens{};
 
+    struct AutoTunerState {
+        bool active{};
+        std::chrono::steady_clock::time_point last_sample{};
+        u64 last_frames{};
+        u64 last_skipped{};
+        u64 last_waited{};
+        u64 last_builds{};
+        double current_fps{};
+        double peak_fps{};
+        double last_capped_fps{};
+        size_t active_builders{2};
+        u32 good_streak{};
+        u32 low_streak{};
+        int probe_dir{}; // +1 scale-up probe, -1 scale-down probe, 0 idle
+        size_t probe_prev{};
+        double probe_baseline_fps{};
+        double probe_fps_sum{};
+        u32 probe_samples{};
+        u32 up_cooldown{};
+        u32 down_cooldown{};
+        u32 up_backoff{10};
+    };
+
+    void TickAutoTuner(const CacheMemorySnapshot& snapshot);
+    [[nodiscard]] Common::ThreadWorker& DemandWorkers() noexcept;
+
+    AutoTunerState auto_tuner;
+
     // Last, so they are joined before the pipelines they build are destroyed.
     Common::ThreadWorker workers;
+    /// Foreground lane for on-demand/drawn pipelines ("pso_critical_lane=1").
+    Common::ThreadWorker critical_workers;
     Common::ThreadWorker serialization_thread;
     /// One thread, low priority: the PSOs it builds are guesses, so it must not compete with the
     /// workers' or the guest's.

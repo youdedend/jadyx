@@ -113,6 +113,12 @@ struct BootConfig {
     u32 pso_boost{0};
     /// A thread blocked on a pipeline lends its CPUs to the build ("pso_lend=0" turns it off).
     bool pso_lend{true};
+    /// Tier 3: route on-demand pipelines onto a 2-thread foreground lane ("pso_critical_lane=1").
+    bool pso_critical_lane{false};
+    /// Tier 3: 1s FPS-probing pipeline builder concurrency auto-tuner ("pso_auto_tune=1").
+    bool pso_auto_tune{false};
+    /// Optional FPS cap for the auto-tuner peak tracker ("pso_target_fps=", 0 = auto).
+    u32 pso_target_fps{0};
     /// The driver's compiled PSOs kept on disk and handed back to it ("pso_blobs=1"); off by
     /// default, as the console's driver may not take them.
     bool pso_blobs{};

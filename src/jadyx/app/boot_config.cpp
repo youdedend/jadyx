@@ -357,6 +357,33 @@ static void ParseBootConfigPath(const std::string& file_path, BootConfig& config
                           (config.log_flush_line ? "on" : "off"));
                 continue;
             }
+            if (line == "pso_critical_lane=0" || line == "pso_critical_lane=1") {
+                config.pso_critical_lane = line.back() == '1';
+                WriteDiag(std::string("boot.cfg: pipeline critical foreground lane ") +
+                          (config.pso_critical_lane ? "on" : "off"));
+                continue;
+            }
+            if (line == "pso_auto_tune=0" || line == "pso_auto_tune=1") {
+                config.pso_auto_tune = line.back() == '1';
+                WriteDiag(std::string("boot.cfg: pipeline builder auto-tuner ") +
+                          (config.pso_auto_tune ? "on" : "off"));
+                continue;
+            }
+            if (line.starts_with("pso_target_fps=")) {
+                const std::string_view value = std::string_view{line}.substr(15);
+                u32 parsed{};
+                const auto result =
+                    std::from_chars(value.data(), value.data() + value.size(), parsed);
+                if (result.ec == std::errc{} && result.ptr == value.data() + value.size() &&
+                    parsed <= 240) {
+                    config.pso_target_fps = parsed;
+                    WriteDiag("boot.cfg: pipeline auto-tuner target FPS " +
+                              std::to_string(parsed));
+                } else {
+                    WriteDiag("boot.cfg: invalid pso_target_fps (0-240), ignored");
+                }
+                continue;
+            }
             if (line == "bug_tracker=1") {
                 config.bug_tracker = true;
                 WriteDiag("boot.cfg: bug tracker on");

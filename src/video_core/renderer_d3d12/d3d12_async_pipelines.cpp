@@ -16,6 +16,9 @@ std::atomic<u32> pipeline_boot_workers{0};
 std::atomic<u32> build_base_priority{0};
 std::atomic<u32> build_boost_priority{0};
 std::atomic_bool build_lend{true};
+std::atomic_bool pipeline_critical_lane{false};
+std::atomic_bool pipeline_auto_tune{false};
+std::atomic<u32> pipeline_target_fps{0};
 std::atomic<VideoCore::FramePipeline::Mode> pso_budget{VideoCore::FramePipeline::Mode::Off};
 std::atomic<VideoCore::FramePipeline::Mode> pso_loading{VideoCore::FramePipeline::Mode::Off};
 u64 pending_wait_us{}; // GPU thread
@@ -109,6 +112,30 @@ void SetPipelineBuildLend(bool lend) {
 
 bool GetPipelineBuildLend() noexcept {
     return build_lend.load(std::memory_order_relaxed);
+}
+
+void SetPipelineCriticalLane(bool enabled) {
+    pipeline_critical_lane.store(enabled, std::memory_order_relaxed);
+}
+
+bool GetPipelineCriticalLane() noexcept {
+    return pipeline_critical_lane.load(std::memory_order_relaxed);
+}
+
+void SetPipelineAutoTune(bool enabled) {
+    pipeline_auto_tune.store(enabled, std::memory_order_relaxed);
+}
+
+bool GetPipelineAutoTune() noexcept {
+    return pipeline_auto_tune.load(std::memory_order_relaxed);
+}
+
+void SetPipelineTargetFps(u32 fps) {
+    pipeline_target_fps.store(fps, std::memory_order_relaxed);
+}
+
+u32 GetPipelineTargetFps() noexcept {
+    return pipeline_target_fps.load(std::memory_order_relaxed);
 }
 
 PendingDrawAction DecidePendingDraw(AsyncPipelines mode, u32 small_draws,

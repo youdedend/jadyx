@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -820,6 +821,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
       root_signatures{device_},
       workers(GetTotalPipelineWorkers(), "D3D12PipelineBuilder", {},
               Common::ThreadPlacement::Background),
+      critical_workers(2, "D3D12PipelineCritical", {}, Common::ThreadPlacement::Default),
       serialization_thread(1, "D3D12PipelineSerialization", {},
                            Common::ThreadPlacement::Background),
       prewarm_thread(1, "D3D12PipelinePrewarm", {}, Common::ThreadPlacement::Background) {
@@ -998,9 +1000,192 @@ void PipelineCache::TickFoldCheck() {
     }
 }
 
+Common::ThreadWorker& PipelineCache::DemandWorkers() noexcept {
+    return GetPipelineCriticalLane() ? critical_workers : workers;
+}
+
+void PipelineCache::TickAutoTuner(const CacheMemorySnapshot& snapshot) {
+    const size_t max_builders = (std::max)(workers.WorkerCount(), critical_workers.WorkerCount());
+    const auto apply_limit = [this, max_builders](size_t count) {
+        const size_t clamped = std::clamp<size_t>(count, 1, (std::max)(size_t{1}, max_builders));
+        if (auto_tuner.active_builders != clamped) {
+            LOG_INFO(Render,
+                     "D3D12 auto-tuner: active builders {} -> {} (fps={:.1f}/{:.1f})",
+                     auto_tuner.active_builders, clamped, auto_tuner.current_fps,
+                     auto_tuner.peak_fps);
+            auto_tuner.active_builders = clamped;
+        }
+        workers.SetMaxActiveWorkers(clamped);
+        critical_workers.SetMaxActiveWorkers(clamped);
+    };
+
+    if (!GetPipelineAutoTune()) {
+        if (auto_tuner.active) {
+            auto_tuner.active = false;
+            workers.SetMaxActiveWorkers((std::numeric_limits<size_t>::max)());
+            critical_workers.SetMaxActiveWorkers((std::numeric_limits<size_t>::max)());
+        }
+        return;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    const PendingDrawStats pending = GetPendingDrawStats();
+    const u64 waited_total = pending.waited_small + pending.waited_full_screen +
+                             pending.waited_new_target + pending.waited_budget;
+    const u64 builds_total = residency_sweep.size() + pipelines_woken;
+
+    if (!auto_tuner.active) {
+        auto_tuner = AutoTunerState{};
+        auto_tuner.active = true;
+        auto_tuner.last_sample = now;
+        auto_tuner.last_frames = residency_frame;
+        auto_tuner.last_skipped = pending.skipped;
+        auto_tuner.last_waited = waited_total;
+        auto_tuner.last_builds = builds_total;
+        auto_tuner.active_builders = 0;
+        apply_limit((std::min)(size_t{2}, (std::max)(size_t{1}, max_builders)));
+        return;
+    }
+
+    const double dt = std::chrono::duration<double>(now - auto_tuner.last_sample).count();
+    if (dt < 1.0) {
+        return;
+    }
+
+    const u64 d_frames = residency_frame - auto_tuner.last_frames;
+    const u64 d_skipped = pending.skipped - auto_tuner.last_skipped;
+    const u64 d_waited = waited_total - auto_tuner.last_waited;
+    const bool new_builds = builds_total != auto_tuner.last_builds;
+    auto_tuner.last_sample = now;
+    auto_tuner.last_frames = residency_frame;
+    auto_tuner.last_skipped = pending.skipped;
+    auto_tuner.last_waited = waited_total;
+    auto_tuner.last_builds = builds_total;
+
+    auto_tuner.current_fps = static_cast<double>(d_frames) / dt;
+    const u32 target_fps = GetPipelineTargetFps();
+    double capped_fps = auto_tuner.current_fps;
+    if (target_fps != 0) {
+        capped_fps = (std::min)(capped_fps, static_cast<double>(target_fps));
+    }
+    const double prev_capped =
+        auto_tuner.last_capped_fps > 0.0 ? auto_tuner.last_capped_fps : capped_fps;
+    auto_tuner.last_capped_fps = capped_fps;
+
+    if (capped_fps > auto_tuner.peak_fps) {
+        auto_tuner.peak_fps = capped_fps;
+    } else {
+        auto_tuner.peak_fps *= 0.99;
+    }
+    if (target_fps != 0) {
+        auto_tuner.peak_fps = (std::min)(auto_tuner.peak_fps, static_cast<double>(target_fps));
+    }
+    const double ratio = auto_tuner.peak_fps > 1.0 ? capped_fps / auto_tuner.peak_fps : 1.0;
+    const u64 pending_draws = d_skipped + d_waited;
+    const double miss_rate =
+        pending_draws != 0 ? static_cast<double>(d_skipped) / static_cast<double>(pending_draws)
+                           : 0.0;
+
+    if (auto_tuner.up_cooldown > 0) --auto_tuner.up_cooldown;
+    if (auto_tuner.down_cooldown > 0) --auto_tuner.down_cooldown;
+
+    const bool busy = workers.HasPendingOrActive() || critical_workers.HasPendingOrActive() ||
+                      new_builds || d_skipped > 0;
+    if (!busy) {
+        auto_tuner.probe_dir = 0;
+        auto_tuner.up_backoff = 10;
+        return;
+    }
+
+    // Clamp to 1 builder under tight memory (< 448 MiB free, matching MemoryArbiter tier >= 3).
+    constexpr u64 TIGHT_HEADROOM = 448ULL << 20;
+    const bool tight_mem = snapshot.app_limit != 0 &&
+                           (snapshot.app_limit <= snapshot.app_used ||
+                            snapshot.app_limit - snapshot.app_used < TIGHT_HEADROOM);
+    if (tight_mem) {
+        auto_tuner.probe_dir = 0;
+        apply_limit(1);
+        return;
+    }
+
+    // Busy kick-in: quickly restore up to 2 builders when async misses spike and FPS is healthy.
+    if (miss_rate > 0.10 || (new_builds && ratio >= 0.90)) {
+        const size_t floor_target = (std::min)(size_t{2}, max_builders);
+        if (auto_tuner.active_builders < floor_target && auto_tuner.probe_dir == 0 &&
+            auto_tuner.up_cooldown == 0) {
+            auto_tuner.good_streak = 0;
+            auto_tuner.low_streak = 0;
+            apply_limit(auto_tuner.active_builders + 1);
+            return;
+        }
+    }
+
+    // Active 2-second probe evaluation (scale-up or scale-down).
+    if (auto_tuner.probe_dir != 0) {
+        ++auto_tuner.probe_samples;
+        auto_tuner.probe_fps_sum += capped_fps;
+        if (auto_tuner.probe_samples < 2) {
+            return;
+        }
+        const double avg_probe = auto_tuner.probe_fps_sum * 0.5;
+        const double threshold = auto_tuner.probe_dir < 0 ? auto_tuner.probe_baseline_fps * 1.05
+                                                          : auto_tuner.probe_baseline_fps * 0.90;
+        const int dir = auto_tuner.probe_dir;
+        auto_tuner.probe_dir = 0;
+        auto_tuner.good_streak = 0;
+        auto_tuner.low_streak = 0;
+        if (avg_probe < threshold) {
+            apply_limit(auto_tuner.probe_prev);
+            if (dir < 0) {
+                auto_tuner.down_cooldown = 10;
+            } else {
+                auto_tuner.up_cooldown = auto_tuner.up_backoff;
+                auto_tuner.up_backoff = (std::min)(auto_tuner.up_backoff * 2, u32{64});
+            }
+        } else if (dir > 0) {
+            auto_tuner.up_backoff = 10;
+        }
+        return;
+    }
+
+    // Start scale-up probe after 3 healthy seconds (>= 90% peak FPS).
+    if (ratio >= 0.75) {
+        auto_tuner.low_streak = 0;
+        if (ratio < 0.90) {
+            return;
+        }
+        if (++auto_tuner.good_streak < 3 || auto_tuner.active_builders >= max_builders ||
+            auto_tuner.up_cooldown != 0) {
+            return;
+        }
+        auto_tuner.good_streak = 0;
+        auto_tuner.probe_dir = 1;
+        auto_tuner.probe_prev = auto_tuner.active_builders;
+        auto_tuner.probe_baseline_fps = (capped_fps + prev_capped) * 0.5;
+        auto_tuner.probe_fps_sum = 0.0;
+        auto_tuner.probe_samples = 0;
+        apply_limit(auto_tuner.active_builders + 1);
+    } else {
+        // Start scale-down probe after 2 low-FPS seconds (< 75% peak FPS).
+        auto_tuner.good_streak = 0;
+        if (++auto_tuner.low_streak < 2 || auto_tuner.active_builders < 2 ||
+            auto_tuner.down_cooldown != 0) {
+            return;
+        }
+        auto_tuner.low_streak = 0;
+        auto_tuner.probe_dir = -1;
+        auto_tuner.probe_prev = auto_tuner.active_builders;
+        auto_tuner.probe_baseline_fps = (capped_fps + prev_capped) * 0.5;
+        auto_tuner.probe_fps_sum = 0.0;
+        auto_tuner.probe_samples = 0;
+        apply_limit(auto_tuner.active_builders - 1);
+    }
+}
+
 void PipelineCache::TickResidency(const CacheMemorySnapshot& snapshot, Scheduler& scheduler) {
     using Policy = PipelineResidencyPolicy;
     ++residency_frame;
+    TickAutoTuner(snapshot);
     if (!fold_check_pending.empty()) {
         TickFoldCheck();
     }
@@ -1685,7 +1870,7 @@ GraphicsPipeline* PipelineCache::BuiltPipeline(GraphicsPipeline* pipeline) {
     }
     // Its PSO was never built (not drawn in recent sessions) or was released while idle. Queued
     // like any build, but WaitBuilt claims it unless a worker already started it.
-    if (pipeline->Wake(workers)) {
+    if (pipeline->Wake(DemandWorkers())) {
         ++pipelines_woken;
     }
     if (GetAsyncPipelines() != AsyncPipelines::Off) {
@@ -2207,7 +2392,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         return GraphicsPipeline::SharedDxilStages(cached.value, &cached.value->linked);
     };
 
-    Common::ThreadWorker* const thread_worker{build_in_parallel ? &workers : nullptr};
+    Common::ThreadWorker* const thread_worker{build_in_parallel ? &DemandWorkers() : nullptr};
     auto pipeline = std::make_unique<GraphicsPipeline>(device, texture_runtime, &shader_notify,
                                                        thread_worker, key, std::move(compile_dxil),
                                                        infos, layout, build_pso, &graphics_psos,
@@ -2341,7 +2526,7 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
     const std::array<const Shader::Info*, 1> infos{&program.info};
     const PipelineLayout& layout = root_signatures.Get(infos, true, false, emulate_reduction);
 
-    Common::ThreadWorker* const thread_worker{build_in_parallel ? &workers : nullptr};
+    Common::ThreadWorker* const thread_worker{build_in_parallel ? &DemandWorkers() : nullptr};
     return std::make_unique<ComputePipeline>(device, &shader_notify, thread_worker,
                                              key.unique_hash, std::move(compile_dxil),
                                              program.info, layout, emulate_reduction, split);

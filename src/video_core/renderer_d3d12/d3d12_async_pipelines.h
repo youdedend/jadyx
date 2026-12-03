@@ -69,6 +69,19 @@ void SetPipelineBuildPriority(u32 base, u32 boost);
 void SetPipelineBuildLend(bool lend);
 [[nodiscard]] bool GetPipelineBuildLend() noexcept;
 
+/// Dedicated 2-thread foreground worker pool ("D3D12PipelineCritical") for live drawn pipelines
+/// ("pso_critical_lane=1", default off).
+void SetPipelineCriticalLane(bool enabled);
+[[nodiscard]] bool GetPipelineCriticalLane() noexcept;
+
+/// 1-second FPS-probing pipeline builder concurrency auto-tuner ("pso_auto_tune=1", default off).
+void SetPipelineAutoTune(bool enabled);
+[[nodiscard]] bool GetPipelineAutoTune() noexcept;
+
+/// Optional FPS cap for the auto-tuner peak tracker ("pso_target_fps=", 0 = auto peak).
+void SetPipelineTargetFps(u32 fps);
+[[nodiscard]] u32 GetPipelineTargetFps() noexcept;
+
 /// A draw whose pipeline is still being built.
 struct PendingDraw {
     u32 vertices;

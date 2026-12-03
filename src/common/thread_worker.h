@@ -6,9 +6,11 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <functional>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -62,23 +64,34 @@ public:
                     Task task;
                     {
                         std::unique_lock lock{queue_mutex};
-                        if (requests.empty()) {
+                        if (requests.empty() && active_workers == 0) {
                             wait_condition.notify_all();
                         }
-                        condition.wait(lock, stop_token,
-                                       [this] { return !requests.empty(); });
+                        condition.wait(lock, stop_token, [this] {
+                            return !requests.empty() && active_workers < max_active_workers;
+                        });
                         if (stop_token.stop_requested()) {
                             break;
                         }
                         task = std::move(requests.front());
                         requests.pop();
+                        ++active_workers;
                     }
                     if constexpr (with_state) {
                         task(&state);
                     } else {
                         task();
                     }
-                    ++work_done;
+                    {
+                        std::unique_lock lock{queue_mutex};
+                        --active_workers;
+                        ++work_done;
+                        if (requests.empty() && active_workers == 0) {
+                            wait_condition.notify_all();
+                        } else if (!requests.empty() && active_workers < max_active_workers) {
+                            condition.notify_one();
+                        }
+                    }
                 }
             }
             ++workers_stopped;
@@ -105,6 +118,23 @@ public:
         condition.notify_one();
     }
 
+    void SetMaxActiveWorkers(size_t limit) {
+        {
+            std::unique_lock lock{queue_mutex};
+            max_active_workers = (std::max)(size_t{1}, limit);
+        }
+        condition.notify_all();
+    }
+
+    [[nodiscard]] size_t WorkerCount() const noexcept {
+        return threads.size();
+    }
+
+    [[nodiscard]] bool HasPendingOrActive() const noexcept {
+        return work_done.load(std::memory_order_acquire) <
+               work_scheduled.load(std::memory_order_acquire);
+    }
+
     void WaitForRequests(std::stop_token stop_token = {}) {
         std::stop_callback callback(stop_token, [this] {
             for (auto& thread : threads) {
@@ -122,6 +152,8 @@ private:
     std::mutex queue_mutex;
     std::condition_variable_any condition;
     std::condition_variable wait_condition;
+    size_t active_workers{};
+    size_t max_active_workers{(std::numeric_limits<size_t>::max)()};
     std::atomic<size_t> work_scheduled{};
     std::atomic<size_t> work_done{};
     std::atomic<size_t> workers_stopped{};

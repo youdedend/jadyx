@@ -339,6 +339,9 @@ void ApplyBootConfig(const BootConfig& config, const BootSurface& surface, bool 
     D3D12::SetPipelineBootWorkers(config.pso_boot_workers);
     D3D12::SetPipelineBuildPriority(config.pso_priority, config.pso_boost);
     D3D12::SetPipelineBuildLend(config.pso_lend);
+    D3D12::SetPipelineCriticalLane(config.pso_critical_lane);
+    D3D12::SetPipelineAutoTune(config.pso_auto_tune);
+    D3D12::SetPipelineTargetFps(config.pso_target_fps);
     D3D12::SetPsoBlobs(config.pso_blobs);
     D3D12::SetCachedStaging(config.cached_staging);
     D3D12::SetCpuTextureWrites(config.cpu_texture_writes);
