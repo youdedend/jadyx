@@ -676,7 +676,7 @@ private:
     std::optional<DxilDiskCache::Key> released_dxil;
     u8 released_stage_mask{};
     bool prewarmed{};      ///< GPU thread only.
-    bool patch_as_points{}; ///< Set during Build() when PATCH topology falls back to POINT.
+    mutable bool patch_as_points{}; ///< Set when PSO desc rewrites PATCH topology to POINT.
     /// What each stage resolved its views and samplers to in the last draw (stage_view_cache=1),
     /// allocated by the first draw that uses it. GPU thread only.
     struct StageViewState;
