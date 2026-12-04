@@ -84,49 +84,58 @@ int main() {
         bad=bytes; bad[32+24+54]=0xff;
         Check(!CNMT{std::make_shared<VectorVfsFile>(bad)}.IsValid());
     }
-    // RomReadCache: coalesced USB read-ahead, cross-block reads, LRU eviction, EOF, large bypass.
+    // RomReadCache: hybrid 16 KiB random + 128 KiB sequential read-ahead, LRU, EOF, large bypass.
     {
-        constexpr size_t BackingSize = 512 * 1024 + 37; // 4 full 128 KiB blocks + 37-byte tail
+        constexpr size_t BackingSize = 512 * 1024 + 37; // 32 full 16 KiB blocks + 37-byte tail
         std::vector<u8> backing(BackingSize);
         for (size_t i = 0; i < BackingSize; ++i) {
             backing[i] = static_cast<u8>((i * 31 + 17) & 0xFF);
         }
         size_t raw_calls = 0;
+        size_t last_raw_len = 0;
         auto raw_read = [&](u8* dst, size_t len, size_t off) -> size_t {
             ++raw_calls;
+            last_raw_len = len;
             if (off >= backing.size()) return 0;
             const size_t n = std::min(len, backing.size() - off);
             std::memcpy(dst, backing.data() + off, n);
             return n;
         };
 
-        // 2-block (256 KiB) cap, min_file_size = 0 so synthetic 512 KiB file uses cache.
-        Jadyx::RomReadCache cache{2 * Jadyx::RomReadCache::BlockSize, 0};
+        // 16-block (256 KiB) cap, min_file_size = 0 so synthetic 512 KiB file uses cache.
+        Jadyx::RomReadCache cache{16 * Jadyx::RomReadCache::BlockSize, 0};
         std::vector<u8> buf(4096);
 
-        // Two small reads in block 0 -> 1 raw read (miss + hit).
+        // Random miss at block 0 -> fetches only 16 KiB (no 128 KiB amplification!).
         Check(cache.Read(buf.data(), 1024, 100, BackingSize, raw_read) == 1024);
         Check(std::memcmp(buf.data(), backing.data() + 100, 1024) == 0);
-        Check(raw_calls == 1 && cache.Misses() == 1 && cache.Hits() == 0);
+        Check(raw_calls == 1 && last_raw_len == Jadyx::RomReadCache::BlockSize);
+        Check(cache.Misses() == 1 && cache.Hits() == 0 && cache.SequentialBursts() == 0);
 
+        // Second small read inside block 0 -> cache hit, 0 extra raw reads.
         Check(cache.Read(buf.data(), 2048, 5000, BackingSize, raw_read) == 2048);
         Check(std::memcmp(buf.data(), backing.data() + 5000, 2048) == 0);
         Check(raw_calls == 1 && cache.Hits() == 1);
 
-        // Cross-block read spanning block 0 -> block 1 -> 1 hit (block 0) + 1 miss (block 1).
-        const size_t cross_off = Jadyx::RomReadCache::BlockSize - 512;
-        Check(cache.Read(buf.data(), 1024, cross_off, BackingSize, raw_read) == 1024);
-        Check(std::memcmp(buf.data(), backing.data() + cross_off, 1024) == 0);
-        Check(raw_calls == 2 && cache.AllocatedBlocks() == 2);
+        // Non-adjacent random read at block 10 -> fetches only 16 KiB.
+        const size_t b10 = 10 * Jadyx::RomReadCache::BlockSize + 64;
+        Check(cache.Read(buf.data(), 256, b10, BackingSize, raw_read) == 256);
+        Check(std::memcmp(buf.data(), backing.data() + b10, 256) == 0);
+        Check(raw_calls == 2 && last_raw_len == Jadyx::RomReadCache::BlockSize && cache.SequentialBursts() == 0);
 
-        // Read block 2 -> evicts LRU block 0 (block 1 was touched more recently by cross-block).
-        Check(cache.Read(buf.data(), 256, 2 * Jadyx::RomReadCache::BlockSize + 10, BackingSize, raw_read) == 256);
-        Check(std::memcmp(buf.data(), backing.data() + 2 * Jadyx::RomReadCache::BlockSize + 10, 256) == 0);
-        Check(raw_calls == 3 && cache.AllocatedBlocks() == 2);
+        // Sequential miss at block 11 (adjacent to block 10) -> triggers 128 KiB (8 x 16 KiB) burst!
+        const size_t b11 = 11 * Jadyx::RomReadCache::BlockSize + 12;
+        Check(cache.Read(buf.data(), 512, b11, BackingSize, raw_read) == 512);
+        Check(std::memcmp(buf.data(), backing.data() + b11, 512) == 0);
+        Check(raw_calls == 3 && last_raw_len == 8 * Jadyx::RomReadCache::BlockSize && cache.SequentialBursts() == 1);
 
-        // Block 1 must still be resident (hit), while EOF tail in block 4 clamps cleanly.
-        Check(cache.Read(buf.data(), 64, Jadyx::RomReadCache::BlockSize + 3, BackingSize, raw_read) == 64);
+        // Blocks 12..18 must now be instant cache hits (0 new raw reads)!
+        const size_t b15 = 15 * Jadyx::RomReadCache::BlockSize + 99;
+        Check(cache.Read(buf.data(), 512, b15, BackingSize, raw_read) == 512);
+        Check(std::memcmp(buf.data(), backing.data() + b15, 512) == 0);
         Check(raw_calls == 3);
+
+        // EOF tail clamps cleanly.
         Check(cache.Read(buf.data(), 100, BackingSize - 20, BackingSize, raw_read) == 20);
         Check(std::memcmp(buf.data(), backing.data() + BackingSize - 20, 20) == 0);
 
@@ -137,5 +146,5 @@ int main() {
         Check(raw_calls == calls_before + 1);
         Check(std::memcmp(big.data(), backing.data(), BackingSize) == 0);
     }
-    std::puts("PASS content readers: truncated PFS/HFS/CNMT, ranges, overflow, names, attributes, metadata offset, RomReadCache");
+    std::puts("PASS content readers: truncated PFS/HFS/CNMT, ranges, overflow, names, attributes, metadata offset, Hybrid RomReadCache");
 }

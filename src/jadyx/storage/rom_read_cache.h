@@ -23,13 +23,17 @@ inline void SetRomReadCacheMiB(std::uint32_t mib) noexcept {
     return g_rom_read_cache_mib.load(std::memory_order_relaxed);
 }
 
-/// Bounded LRU read-ahead block cache for large read-only game containers (XCI/NSP on USB).
-/// Coalesces frequent small random RomFS reads into 128 KiB aligned blocks while letting large
-/// sequential reads bypass the cache so streaming assets do not evict hot metadata/tables.
+/// Hybrid bounded LRU block cache for large read-only game containers (XCI/NSP on USB).
+/// - Random misses fetch a compact 16 KiB aligned block (8x less amplification than 128 KiB on
+///   scattered 4-8 KiB RomFS lookups).
+/// - Sequential misses (block_idx == last_miss_block + 1) automatically coalesce into a single
+///   128 KiB (8 x 16 KiB) read-ahead burst to accelerate contiguous asset streaming.
+/// - Large reads (> 512 KiB) bypass the cache so big sequential streams do not evict hot tables.
 /// Caller must serialize access (e.g. StorageGameFile::mutex).
 class RomReadCache {
 public:
-    static constexpr std::size_t BlockSize = 128 * 1024;
+    static constexpr std::size_t BlockSize = 16 * 1024;
+    static constexpr std::size_t SequentialBurstBlocks = 8; // 8 x 16 KiB = 128 KiB
     static constexpr std::size_t MaxCachedRead = 512 * 1024;
     static constexpr std::size_t MinCachedFileSize = 64 * 1024 * 1024;
 
@@ -82,6 +86,7 @@ public:
 
     [[nodiscard]] std::uint64_t Hits() const noexcept { return hits; }
     [[nodiscard]] std::uint64_t Misses() const noexcept { return misses; }
+    [[nodiscard]] std::uint64_t SequentialBursts() const noexcept { return seq_bursts; }
     [[nodiscard]] std::size_t AllocatedBlocks() const noexcept { return slots.size(); }
 
 private:
@@ -111,6 +116,29 @@ private:
         return &slot;
     }
 
+    std::size_t AcquireSlot(std::size_t max_blocks) {
+        if (slots.size() < max_blocks) {
+            const std::size_t slot_idx = slots.size();
+            Slot s{};
+            s.bytes.resize(BlockSize);
+            slots.push_back(std::move(s));
+            return slot_idx;
+        }
+        std::size_t victim = 0;
+        std::uint64_t oldest = slots[0].stamp;
+        for (std::size_t i = 1; i < slots.size(); ++i) {
+            if (slots[i].stamp < oldest) {
+                oldest = slots[i].stamp;
+                victim = i;
+            }
+        }
+        if (slots[victim].valid_bytes != 0) {
+            index.erase(slots[victim].block_idx);
+            slots[victim].valid_bytes = 0;
+        }
+        return victim;
+    }
+
     template <typename RawReadFn>
     Slot* FillSlot(std::uint64_t block_idx, std::size_t file_size, std::size_t max_blocks,
                    RawReadFn&& raw_read) {
@@ -119,38 +147,72 @@ private:
         if (block_offset >= file_size) {
             return nullptr;
         }
-        const std::size_t to_read = std::min(BlockSize, file_size - block_offset);
 
-        std::size_t slot_idx = 0;
-        if (slots.size() < max_blocks) {
-            slot_idx = slots.size();
-            Slot s{};
-            s.bytes.resize(BlockSize);
-            slots.push_back(std::move(s));
-        } else {
-            std::uint64_t oldest = slots[0].stamp;
-            for (std::size_t i = 1; i < slots.size(); ++i) {
-                if (slots[i].stamp < oldest) {
-                    oldest = slots[i].stamp;
-                    slot_idx = i;
+        const bool is_sequential = has_last_miss && (block_idx == last_miss_block + 1);
+        std::size_t burst_blocks = 1;
+        if (is_sequential && max_blocks >= 2) {
+            const std::size_t remaining_blocks =
+                (file_size - block_offset + BlockSize - 1) / BlockSize;
+            burst_blocks = std::min({SequentialBurstBlocks, remaining_blocks, max_blocks});
+            // Stop burst before any block already resident in cache.
+            for (std::size_t b = 1; b < burst_blocks; ++b) {
+                if (index.contains(block_idx + b)) {
+                    burst_blocks = b;
+                    break;
                 }
             }
-            index.erase(slots[slot_idx].block_idx);
         }
 
-        Slot& slot = slots[slot_idx];
-        const std::size_t got = raw_read(slot.bytes.data(), to_read, block_offset);
+        if (burst_blocks == 1) {
+            const std::size_t to_read = std::min(BlockSize, file_size - block_offset);
+            const std::size_t slot_idx = AcquireSlot(max_blocks);
+            Slot& slot = slots[slot_idx];
+            const std::size_t got = raw_read(slot.bytes.data(), to_read, block_offset);
+            if (got == 0) {
+                slot.valid_bytes = 0;
+                slot.stamp = 0;
+                return nullptr;
+            }
+            slot.block_idx = block_idx;
+            slot.valid_bytes = got;
+            slot.stamp = ++clock;
+            index.emplace(block_idx, slot_idx);
+            has_last_miss = true;
+            last_miss_block = block_idx;
+            return &slot;
+        }
+
+        // Sequential burst: single coalesced USB read up to 128 KiB.
+        ++seq_bursts;
+        const std::size_t total_to_read =
+            std::min(burst_blocks * BlockSize, file_size - block_offset);
+        if (burst_scratch.size() < total_to_read) {
+            burst_scratch.resize(SequentialBurstBlocks * BlockSize);
+        }
+        const std::size_t got = raw_read(burst_scratch.data(), total_to_read, block_offset);
         if (got == 0) {
-            // Do not leave a zero-valid phantom entry in the index.
-            slot.valid_bytes = 0;
-            slot.stamp = 0;
             return nullptr;
         }
-        slot.block_idx = block_idx;
-        slot.valid_bytes = got;
-        slot.stamp = ++clock;
-        index.emplace(block_idx, slot_idx);
-        return &slot;
+
+        std::size_t first_slot_idx = 0;
+        std::size_t copied = 0;
+        std::uint64_t last_populated = block_idx;
+        for (std::size_t b = 0; b < burst_blocks && copied < got; ++b) {
+            const std::size_t chunk = std::min(BlockSize, got - copied);
+            const std::size_t slot_idx = AcquireSlot(max_blocks);
+            if (b == 0) first_slot_idx = slot_idx;
+            Slot& slot = slots[slot_idx];
+            std::memcpy(slot.bytes.data(), burst_scratch.data() + copied, chunk);
+            slot.block_idx = block_idx + b;
+            slot.valid_bytes = chunk;
+            slot.stamp = ++clock;
+            index.emplace(block_idx + b, slot_idx);
+            last_populated = block_idx + b;
+            copied += chunk;
+        }
+        has_last_miss = true;
+        last_miss_block = last_populated;
+        return &slots[first_slot_idx];
     }
 
     std::size_t configured_max_blocks{};
@@ -159,7 +221,11 @@ private:
     std::uint64_t clock{};
     std::uint64_t hits{};
     std::uint64_t misses{};
+    std::uint64_t seq_bursts{};
+    bool has_last_miss{};
+    std::uint64_t last_miss_block{};
     std::vector<Slot> slots;
+    std::vector<std::uint8_t> burst_scratch;
     std::unordered_map<std::uint64_t, std::size_t> index;
 };
 

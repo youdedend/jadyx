@@ -40,29 +40,49 @@ void UseGameAdvancedGraphics(BootConfig& config, u64 program_id) {
     config.pso_workers = advanced.shader_workers;
     config.console_mode = advanced.console_mode;
 
-    // Zelda: Tears of the Kingdom (0100F2C0115B6000) Xbox Series X|S 30 FPS performance profile.
+    // Zelda: Tears of the Kingdom (0100F2C0115B6000) Xbox Series X|S 30 FPS performance profile v3.
     // Runs before ParseBootConfigFile / ParseBootConfigOverride so boot_override.cfg still wins.
     if (program_id == 0x0100F2C0115B6000ULL) {
+        // Handheld (720p->540p) + 90% guest clock: halves RT/depth-feedback bandwidth & gives Zen 2
+        // +11% host CPU headroom per 30 FPS frame without 20<->30 FPS oscillation.
+        config.console_mode = Settings::ConsoleMode::Handheld;
+        config.guest_clock_percent = 90;
+        config.elastic_clock = false;
+
+        // Unified shared JIT cache + 96 MiB prewarm (Xbox equivalent of PPTC).
         config.jit_shared_cache = true;
         config.jit_page_reuse = true;
+        config.jit_prewarm_mib = 96;
+
+        // Eliminate background PSO CPU theft (67% core in v0.4.4.8) & sync shader stalls.
         config.pso_fold = D3D12::PipelineKeyFold::Mode::On;
-        // Keep pso_critical_lane OFF: its 2 unpinned threads burned 1.85 full cores in TOTK logs.
         config.pso_critical_lane = false;
+        config.pso_prewarm = false;
+        if (advanced.shader_workers == 0) config.pso_workers = 2;
+        config.async_pipelines = D3D12::AsyncPipelines::Balanced;
+
+        // Skip expensive GPU->CPU buffer readbacks & fence waits (Eden #4182 / Yuzu TOTK guide).
         config.async_buffer_gc = true;
-        // Fixed 640 MiB texture cap (line=0) stops 1.6 GiB GPU ballooning and Permafrost thrash.
-        if (advanced.texture_cap_mib == 0) config.texture_cap_mib = 640;
+        config.exact_gpu_reads = false;
+        config.gpu_fence = GpuFence::Immediate;
+        config.dma_accuracy = Settings::DmaAccuracy::Unsafe;
+
+        // Hard 512 MiB texture cap + BC1 opaque + mip0 drop + Permafrost 768/1024 keeps >1 GiB free.
+        if (advanced.texture_cap_mib == 0) config.texture_cap_mib = 512;
         config.texture_cap_line_mib = 0;
         config.texture_yield_evict = true;
+        config.astc_opaque_bc3 = false;
+        config.astc_drop_mip0 = true;
         config.guest_swap_low_mib = 768;
         config.guest_swap_high_mib = 1024;
         config.guest_swap_idle_ms = 15000;
+
+        // Zero background disk/heap lock stalls + permanent 30 FPS swap-interval floor (no 20 FPS lock).
         config.log_flush_line = false;
         config.memory_audit = false;
-        config.elastic_clock = true;
         config.swap_interval_hold = VideoCore::FramePipeline::Mode::On;
-        // Clamp swap_interval <= 2 so TOTK never locks presentation down to 20 FPS (interval 3).
         config.max_swap_interval = 2;
-        WriteDiag("game profile: Zelda TOTK 30 FPS v2 active (max_swap=2, shared JIT, fixed 640 MiB tex cap, pso_critical_lane=off)");
+        WriteDiag("game profile: Zelda TOTK 30 FPS v3 active (Handheld, 90% clock, max_swap=2, shared JIT 96MiB prewarm, pso_prewarm=off, async_pipelines=balanced, fixed 512MiB tex cap)");
     }
 }
 
