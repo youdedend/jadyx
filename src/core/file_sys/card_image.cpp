@@ -41,11 +41,15 @@ XCI::XCI(VirtualFile file_, u64 program_id, size_t program_index)
     }
 
     if (header.hfs_offset > file->GetSize()) {
+        LOG_WARNING(Loader, "XCI rejected: hfs_offset={} > file_size={}",
+                    static_cast<u64>(header.hfs_offset), file->GetSize());
         status = Loader::ResultStatus::ErrorBadPFSHeader;
         return;
     }
-    PartitionFilesystem main_hfs(std::make_shared<OffsetVfsFile>(
-        file, file->GetSize() - header.hfs_offset, header.hfs_offset));
+    PartitionFilesystem main_hfs(
+        std::make_shared<OffsetVfsFile>(file, file->GetSize() - header.hfs_offset,
+                                        header.hfs_offset),
+        true);
 
     if (main_hfs.GetStatus() != Loader::ResultStatus::Success) {
         status = main_hfs.GetStatus();
@@ -54,6 +58,7 @@ XCI::XCI(VirtualFile file_, u64 program_id, size_t program_index)
 
     const auto offsets = main_hfs.GetFileOffsets();
     if (!offsets.contains("secure") || !main_hfs.GetFile("secure")) {
+        LOG_WARNING(Loader, "XCI rejected: missing 'secure' partition in root HFS0");
         status = Loader::ResultStatus::ErrorBadPFSHeader;
         return;
     }
@@ -78,14 +83,17 @@ XCI::XCI(VirtualFile file_, u64 program_id, size_t program_index)
         program_nca_status = Loader::ResultStatus::ErrorXCIMissingProgramNCA;
     }
 
-    auto result = AddNCAFromPartition(XCIPartition::Normal);
-    if (result != Loader::ResultStatus::Success) {
-        status = result;
-        return;
+    if (partitions_raw[static_cast<std::size_t>(XCIPartition::Normal)] != nullptr) {
+        auto result = AddNCAFromPartition(XCIPartition::Normal);
+        if (result != Loader::ResultStatus::Success) {
+            status = result;
+            return;
+        }
     }
 
-    if (GetFormatVersion() >= 0x2) {
-        result = AddNCAFromPartition(XCIPartition::Logo);
+    if (GetFormatVersion() >= 0x2 &&
+        partitions_raw[static_cast<std::size_t>(XCIPartition::Logo)] != nullptr) {
+        auto result = AddNCAFromPartition(XCIPartition::Logo);
         if (result != Loader::ResultStatus::Success) {
             status = result;
             return;
@@ -108,7 +116,7 @@ Loader::ResultStatus XCI::GetProgramNCAStatus() const {
 VirtualDir XCI::GetPartition(XCIPartition partition) {
     const auto id = static_cast<std::size_t>(partition);
     if (partitions[id] == nullptr && partitions_raw[id] != nullptr) {
-        partitions[id] = std::make_shared<PartitionFilesystem>(partitions_raw[id]);
+        partitions[id] = std::make_shared<PartitionFilesystem>(partitions_raw[id], true);
     }
 
     return partitions[static_cast<std::size_t>(partition)];

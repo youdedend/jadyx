@@ -23,7 +23,7 @@ namespace FileSys {
  */
 class PartitionFilesystem : public ReadOnlyVfsDirectory {
 public:
-    explicit PartitionFilesystem(VirtualFile file);
+    explicit PartitionFilesystem(VirtualFile file, bool allow_trimmed_tail = false);
     ~PartitionFilesystem() override;
 
     Loader::ResultStatus GetStatus() const;

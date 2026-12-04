@@ -45,6 +45,19 @@ int main() {
         bad=valid; bad[16+(hfs?64:24)+1]='x'; Check(!PfsOk(bad));
         bad=valid; bad[16+(hfs?64:24)]='/'; Check(!PfsOk(bad));
     }
+    // Trimmed XCI HFS0 tail clamping (allow_trimmed_tail = true) and hash_region_size > size.
+    {
+        auto trimmed = Pfs(true);
+        trimmed.resize(trimmed.size() - 2); // 2 bytes short of declared size 4
+        Check(!PfsOk(trimmed));             // strict default still rejects
+        PartitionFilesystem pfs_trimmed{std::make_shared<VectorVfsFile>(trimmed), true};
+        Check(pfs_trimmed.GetStatus() == Loader::ResultStatus::Success);
+        Check(pfs_trimmed.GetFileSizes().at("a") == 2);
+
+        auto hfs_hash = Pfs(true);
+        Put(hfs_hash, 16 + 20, u32{0x200}); // hash_region_size (0x200) > entry size (4)
+        Check(PfsOk(hfs_hash));
+    }
     for (auto type : {TitleType::Update,TitleType::AOC}) {
         CNMTHeader header{}; header.title_id=0x0100123400000800ULL;
         header.title_version=65536; header.type=type; header.table_offset=24;
