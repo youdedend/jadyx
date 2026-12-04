@@ -32,6 +32,7 @@
 #include "dynarmic/interface/code_memory.h"
 #include "dynarmic/interface/jit_profile.h"
 #include "jadyx/game/game_menu.h"
+#include "jadyx/storage/rom_read_cache.h"
 #include "video_core/cpu_write_queue.h"
 #include "video_core/gpu_fast_paths.h"
 #include "video_core/diagnostics/full_capture.h"
@@ -330,6 +331,7 @@ void ApplyBootConfig(const BootConfig& config, const BootSurface& surface, bool 
     D3D12::SetTextureMemoryLine(
         u64{config.texture_cap_line_mib.value_or(config.guest_swap_watch_mib + 256)} << 20);
     D3D12::SetTextureYieldEvict(config.texture_yield_evict);
+    SetRomReadCacheMiB(config.rom_read_cache_mib);
     D3D12::SetHeapCompaction(u64{config.heap_compaction_mib} << 20);
     D3D12::SetSmallTextureAlignment(config.small_textures);
     D3D12::SetSpareHeaps(config.spare_heaps);

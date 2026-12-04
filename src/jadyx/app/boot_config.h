@@ -207,6 +207,9 @@ struct BootConfig {
     /// Opt-in ("texture_yield_evict=1"): allow aggressive/RT texture eviction when Permafrost is
     /// thrashing and textures exceed their cap (prevents <1 FPS RAM death spiral in heavy games).
     bool texture_yield_evict{false};
+    /// Per-handle USB/storage LRU read-ahead block cache size in MiB ("rom_read_cache_mib=",
+    /// default 8, 0 disables). Coalesces small random RomFS reads into 128 KiB aligned blocks.
+    u32 rom_read_cache_mib{8};
     u32 geo_hunt_check_kb{};
     u32 geo_hunt_upload_kb{};
     /// On by default ("precise_writes=0" or the glitch hunt page turns it off): CPU writes into a

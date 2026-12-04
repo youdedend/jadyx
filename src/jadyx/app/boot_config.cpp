@@ -39,6 +39,26 @@ void UseGameAdvancedGraphics(BootConfig& config, u64 program_id) {
     config.gpu_accuracy = advanced.gpu_accuracy;
     config.pso_workers = advanced.shader_workers;
     config.console_mode = advanced.console_mode;
+
+    // Zelda: Tears of the Kingdom (0100F2C0115B6000) Xbox Series X|S 30 FPS performance profile.
+    // Runs before ParseBootConfigFile / ParseBootConfigOverride so boot_override.cfg still wins.
+    if (program_id == 0x0100F2C0115B6000ULL) {
+        config.jit_shared_cache = true;
+        config.jit_page_reuse = true;
+        config.pso_fold = D3D12::PipelineKeyFold::Mode::On;
+        config.pso_critical_lane = true;
+        config.async_buffer_gc = true;
+        if (advanced.texture_cap_mib == 0) config.texture_cap_mib = 512;
+        config.texture_yield_evict = true;
+        config.guest_swap_low_mib = 640;
+        config.guest_swap_high_mib = 832;
+        config.guest_swap_idle_ms = 15000;
+        config.log_flush_line = false;
+        config.memory_audit = false;
+        config.elastic_clock = true;
+        config.swap_interval_hold = VideoCore::FramePipeline::Mode::On;
+        WriteDiag("game profile: Zelda TOTK 30 FPS profile active (shared JIT, PSO fold/lane, async GC, Permafrost 640/832 MiB)");
+    }
 }
 
 static void ParseBootConfigPath(const std::string& file_path, BootConfig& config, bool log_loaded) {
@@ -460,6 +480,19 @@ static void ParseBootConfigPath(const std::string& file_path, BootConfig& config
                 config.texture_yield_evict = line.back() == '1';
                 WriteDiag(std::string("boot.cfg: texture yield aggressive eviction ") +
                           (config.texture_yield_evict ? "on" : "off"));
+                continue;
+            }
+            if (line.starts_with("rom_read_cache_mib=")) {
+                const std::string_view value = std::string_view{line}.substr(19);
+                u32 parsed{};
+                const auto result = std::from_chars(value.data(), value.data() + value.size(), parsed);
+                if (result.ec == std::errc{} && result.ptr == value.data() + value.size() &&
+                    parsed <= 32) {
+                    config.rom_read_cache_mib = parsed;
+                    WriteDiag("boot.cfg: ROM read cache " + std::to_string(parsed) + " MiB");
+                } else {
+                    WriteDiag("boot.cfg: invalid rom_read_cache_mib (0-32), ignored");
+                }
                 continue;
             }
             if (line.starts_with("guest_clock_scale=")) {
