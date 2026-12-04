@@ -65,8 +65,9 @@ bool Truncated(const VirtualFile& file, const std::string& extension) {
         if (file->ReadBytes(&hfs_offset, sizeof(hfs_offset), 0x130) != sizeof(hfs_offset)) return true;
         if (hfs_offset >= size) return true;
         // The secure partition is the root's last file, so the root's end is the image's end.
+        // Trimmed XCIs may strip up to a 4 KiB trailing alignment pad past the last NCA.
         const auto end = PartitionEnd(file, hfs_offset);
-        return end && *end > size;
+        return end && *end > size && (*end - size) > 4096;
     }
     return extension == "nca" && size < 0xC00;
 }

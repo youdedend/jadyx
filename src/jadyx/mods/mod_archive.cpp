@@ -231,7 +231,22 @@ ArchiveError ExtractArchive(std::vector<std::unique_ptr<ArchiveSource>>& volumes
         const LayoutFile& file = *match->second;
         wanted.erase(match);
 
-        const auto target = destination / Utf8Path(file.to);
+        auto long_path = [](const fs::path& p) -> fs::path {
+#ifdef _WIN32
+            const auto norm = p.lexically_normal();
+            const auto& s = norm.native();
+            if (norm.is_absolute() && !s.starts_with(L"\\\\?\\") && s.size() >= 240) {
+                if (s.starts_with(L"\\\\")) {
+                    return fs::path{L"\\\\?\\UNC\\" + s.substr(2)};
+                }
+                return fs::path{L"\\\\?\\" + s};
+            }
+            return norm;
+#else
+            return p;
+#endif
+        };
+        const auto target = long_path(destination / Utf8Path(file.to));
         const auto partial = fs::path{target}.concat(L".part");
         std::error_code ec;
         fs::create_directories(target.parent_path(), ec);

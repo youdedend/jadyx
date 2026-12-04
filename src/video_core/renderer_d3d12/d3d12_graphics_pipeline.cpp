@@ -1747,6 +1747,12 @@ D3D12_GRAPHICS_PIPELINE_STATE_DESC GraphicsPipeline::Describe(
             desc.BlendState.RenderTarget[0].BlendEnable = FALSE; // A logic op replaces blending.
         }
         const auto format = static_cast<Tegra::RenderTargetFormat>(state.color_formats[index]);
+        if (format != Tegra::RenderTargetFormat::NONE &&
+            VideoCore::Surface::IsPixelFormatInteger(PixelFormatFromRenderTargetFormat(format))) {
+            // Maxwell ignores hardware blending on integer render targets; D3D12 rejects the PSO
+            // with E_INVALIDARG (0x80070057) if BlendEnable is true on UINT/SINT RTVs.
+            desc.BlendState.RenderTarget[index].BlendEnable = FALSE;
+        }
         desc.RTVFormats[index] = DrawColorTargetFormat(
             format == Tegra::RenderTargetFormat::NONE
                 ? DXGI_FORMAT_UNKNOWN
