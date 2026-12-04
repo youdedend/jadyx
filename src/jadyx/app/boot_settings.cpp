@@ -418,6 +418,7 @@ void ApplyBootConfig(const BootConfig& config, const BootSurface& surface, bool 
             config.full_gpu_capture_targets_after));
     }
     VideoCore::Perf::SetForceSwapIntervalOne(config.force_swap_interval_one);
+    VideoCore::Perf::SetMaxSwapInterval(static_cast<s32>(config.max_swap_interval));
     Settings::values.async_presentation.SetValue(config.async_present);
     if (config.airplane_mode) Settings::values.airplane_mode.SetValue(true); // else Settings > System
     if (config.upscaling) ApplyUpscaling(*config.upscaling); // before the renderer exists

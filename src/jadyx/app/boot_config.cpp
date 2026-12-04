@@ -46,18 +46,23 @@ void UseGameAdvancedGraphics(BootConfig& config, u64 program_id) {
         config.jit_shared_cache = true;
         config.jit_page_reuse = true;
         config.pso_fold = D3D12::PipelineKeyFold::Mode::On;
-        config.pso_critical_lane = true;
+        // Keep pso_critical_lane OFF: its 2 unpinned threads burned 1.85 full cores in TOTK logs.
+        config.pso_critical_lane = false;
         config.async_buffer_gc = true;
-        if (advanced.texture_cap_mib == 0) config.texture_cap_mib = 512;
+        // Fixed 640 MiB texture cap (line=0) stops 1.6 GiB GPU ballooning and Permafrost thrash.
+        if (advanced.texture_cap_mib == 0) config.texture_cap_mib = 640;
+        config.texture_cap_line_mib = 0;
         config.texture_yield_evict = true;
-        config.guest_swap_low_mib = 640;
-        config.guest_swap_high_mib = 832;
+        config.guest_swap_low_mib = 768;
+        config.guest_swap_high_mib = 1024;
         config.guest_swap_idle_ms = 15000;
         config.log_flush_line = false;
         config.memory_audit = false;
         config.elastic_clock = true;
         config.swap_interval_hold = VideoCore::FramePipeline::Mode::On;
-        WriteDiag("game profile: Zelda TOTK 30 FPS profile active (shared JIT, PSO fold/lane, async GC, Permafrost 640/832 MiB)");
+        // Clamp swap_interval <= 2 so TOTK never locks presentation down to 20 FPS (interval 3).
+        config.max_swap_interval = 2;
+        WriteDiag("game profile: Zelda TOTK 30 FPS v2 active (max_swap=2, shared JIT, fixed 640 MiB tex cap, pso_critical_lane=off)");
     }
 }
 
@@ -492,6 +497,19 @@ static void ParseBootConfigPath(const std::string& file_path, BootConfig& config
                     WriteDiag("boot.cfg: ROM read cache " + std::to_string(parsed) + " MiB");
                 } else {
                     WriteDiag("boot.cfg: invalid rom_read_cache_mib (0-32), ignored");
+                }
+                continue;
+            }
+            if (line.starts_with("max_swap_interval=")) {
+                const std::string_view value = std::string_view{line}.substr(18);
+                u32 parsed{};
+                const auto result = std::from_chars(value.data(), value.data() + value.size(), parsed);
+                if (result.ec == std::errc{} && result.ptr == value.data() + value.size() &&
+                    parsed <= 4) {
+                    config.max_swap_interval = parsed;
+                    WriteDiag("boot.cfg: max swap interval " + std::to_string(parsed));
+                } else {
+                    WriteDiag("boot.cfg: invalid max_swap_interval (0-4), ignored");
                 }
                 continue;
             }

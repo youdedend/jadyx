@@ -259,6 +259,8 @@ struct BootConfig {
     bool null_audio{};
     /// Diagnostic only: ignore requests for 30 Hz presentation ("force_swap_interval=1").
     bool force_swap_interval_one{};
+    /// Optional upper bound on guest swap interval ("max_swap_interval=2" prevents 30 -> 20 FPS locks).
+    u32 max_swap_interval{0};
     /// Copy and present frames on a thread of their own, so the GPU thread never waits for the
     /// display ("async_present=0" presents on the GPU thread, as Present used to).
     bool async_present{true};

@@ -474,6 +474,10 @@ Status BufferQueueProducer::QueueBuffer(s32 slot, const QueueBufferInput& input,
     if (swap_interval > 1 && VideoCore::Perf::ForceSwapIntervalOne()) {
         swap_interval = 1;
         VideoCore::Perf::Add(VideoCore::Perf::Counter::GuestSwapIntervalOverrides, 1);
+    } else if (const s32 max_interval = VideoCore::Perf::MaxSwapInterval();
+               max_interval > 0 && swap_interval > max_interval) {
+        swap_interval = max_interval;
+        VideoCore::Perf::Add(VideoCore::Perf::Counter::GuestSwapIntervalOverrides, 1);
     }
 
     switch (scaling_mode) {
