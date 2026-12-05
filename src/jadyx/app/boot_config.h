@@ -207,9 +207,6 @@ struct BootConfig {
     /// Opt-in ("texture_yield_evict=1"): allow aggressive/RT texture eviction when Permafrost is
     /// thrashing and textures exceed their cap (prevents <1 FPS RAM death spiral in heavy games).
     bool texture_yield_evict{false};
-    /// Per-handle USB/storage LRU read-ahead block cache size in MiB ("rom_read_cache_mib=",
-    /// default 8, 0 disables). Coalesces small random RomFS reads into 128 KiB aligned blocks.
-    u32 rom_read_cache_mib{8};
     u32 geo_hunt_check_kb{};
     u32 geo_hunt_upload_kb{};
     /// On by default ("precise_writes=0" or the glitch hunt page turns it off): CPU writes into a
@@ -259,8 +256,6 @@ struct BootConfig {
     bool null_audio{};
     /// Diagnostic only: ignore requests for 30 Hz presentation ("force_swap_interval=1").
     bool force_swap_interval_one{};
-    /// Optional upper bound on guest swap interval ("max_swap_interval=2" prevents 30 -> 20 FPS locks).
-    u32 max_swap_interval{0};
     /// Copy and present frames on a thread of their own, so the GPU thread never waits for the
     /// display ("async_present=0" presents on the GPU thread, as Present used to).
     bool async_present{true};

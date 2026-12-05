@@ -263,8 +263,6 @@ using Snapshot = std::array<u64, NUM_COUNTERS>;
 inline std::array<std::atomic<u64>, NUM_COUNTERS> counters{};
 inline std::atomic<bool> detailed_gpu_profile{};
 inline std::atomic<bool> force_swap_interval_one{};
-/// Optional upper bound on guest swap intervals (0 = disabled; 2 clamps 20 FPS drops to 30 FPS).
-inline std::atomic<s32> max_swap_interval{0};
 /// The swap interval the game last asked for (HardwareComposer), 0 before its first frame.
 inline std::atomic<s32> guest_swap_interval{};
 /// Guest macro method running on this thread (the GPU thread), 0 outside macros. The
@@ -315,14 +313,6 @@ inline void SetForceSwapIntervalOne(bool enabled) {
 
 [[nodiscard]] inline bool ForceSwapIntervalOne() {
     return force_swap_interval_one.load(std::memory_order_relaxed);
-}
-
-inline void SetMaxSwapInterval(s32 max_interval) {
-    max_swap_interval.store(max_interval, std::memory_order_relaxed);
-}
-
-[[nodiscard]] inline s32 MaxSwapInterval() {
-    return max_swap_interval.load(std::memory_order_relaxed);
 }
 
 inline void Add(Counter counter, u64 value) {

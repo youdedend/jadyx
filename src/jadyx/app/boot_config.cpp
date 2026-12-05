@@ -39,51 +39,6 @@ void UseGameAdvancedGraphics(BootConfig& config, u64 program_id) {
     config.gpu_accuracy = advanced.gpu_accuracy;
     config.pso_workers = advanced.shader_workers;
     config.console_mode = advanced.console_mode;
-
-    // Zelda: Tears of the Kingdom (0100F2C0115B6000) Xbox Series X|S 30 FPS performance profile v3.
-    // Runs before ParseBootConfigFile / ParseBootConfigOverride so boot_override.cfg still wins.
-    if (program_id == 0x0100F2C0115B6000ULL) {
-        // Handheld (720p->540p) + 90% guest clock: halves RT/depth-feedback bandwidth & gives Zen 2
-        // +11% host CPU headroom per 30 FPS frame without 20<->30 FPS oscillation.
-        config.console_mode = Settings::ConsoleMode::Handheld;
-        config.guest_clock_percent = 90;
-        config.elastic_clock = false;
-
-        // Unified shared JIT cache + 96 MiB prewarm (Xbox equivalent of PPTC).
-        config.jit_shared_cache = true;
-        config.jit_page_reuse = true;
-        config.jit_prewarm_mib = 96;
-
-        // Eliminate background PSO CPU theft (67% core in v0.4.4.8) & sync shader stalls.
-        config.pso_fold = D3D12::PipelineKeyFold::Mode::On;
-        config.pso_critical_lane = false;
-        config.pso_prewarm = false;
-        if (advanced.shader_workers == 0) config.pso_workers = 2;
-        config.async_pipelines = D3D12::AsyncPipelines::Balanced;
-
-        // Skip expensive GPU->CPU buffer readbacks & fence waits (Eden #4182 / Yuzu TOTK guide).
-        config.async_buffer_gc = true;
-        config.exact_gpu_reads = false;
-        config.gpu_fence = GpuFence::Immediate;
-        config.dma_accuracy = Settings::DmaAccuracy::Unsafe;
-
-        // Hard 512 MiB texture cap + BC1 opaque + mip0 drop + Permafrost 768/1024 keeps >1 GiB free.
-        if (advanced.texture_cap_mib == 0) config.texture_cap_mib = 512;
-        config.texture_cap_line_mib = 0;
-        config.texture_yield_evict = true;
-        config.astc_opaque_bc3 = false;
-        config.astc_drop_mip0 = true;
-        config.guest_swap_low_mib = 768;
-        config.guest_swap_high_mib = 1024;
-        config.guest_swap_idle_ms = 15000;
-
-        // Zero background disk/heap lock stalls + permanent 30 FPS swap-interval floor (no 20 FPS lock).
-        config.log_flush_line = false;
-        config.memory_audit = false;
-        config.swap_interval_hold = VideoCore::FramePipeline::Mode::On;
-        config.max_swap_interval = 2;
-        WriteDiag("game profile: Zelda TOTK 30 FPS v3 active (Handheld, 90% clock, max_swap=2, shared JIT 96MiB prewarm, pso_prewarm=off, async_pipelines=balanced, fixed 512MiB tex cap)");
-    }
 }
 
 static void ParseBootConfigPath(const std::string& file_path, BootConfig& config, bool log_loaded) {
@@ -505,32 +460,6 @@ static void ParseBootConfigPath(const std::string& file_path, BootConfig& config
                 config.texture_yield_evict = line.back() == '1';
                 WriteDiag(std::string("boot.cfg: texture yield aggressive eviction ") +
                           (config.texture_yield_evict ? "on" : "off"));
-                continue;
-            }
-            if (line.starts_with("rom_read_cache_mib=")) {
-                const std::string_view value = std::string_view{line}.substr(19);
-                u32 parsed{};
-                const auto result = std::from_chars(value.data(), value.data() + value.size(), parsed);
-                if (result.ec == std::errc{} && result.ptr == value.data() + value.size() &&
-                    parsed <= 32) {
-                    config.rom_read_cache_mib = parsed;
-                    WriteDiag("boot.cfg: ROM read cache " + std::to_string(parsed) + " MiB");
-                } else {
-                    WriteDiag("boot.cfg: invalid rom_read_cache_mib (0-32), ignored");
-                }
-                continue;
-            }
-            if (line.starts_with("max_swap_interval=")) {
-                const std::string_view value = std::string_view{line}.substr(18);
-                u32 parsed{};
-                const auto result = std::from_chars(value.data(), value.data() + value.size(), parsed);
-                if (result.ec == std::errc{} && result.ptr == value.data() + value.size() &&
-                    parsed <= 4) {
-                    config.max_swap_interval = parsed;
-                    WriteDiag("boot.cfg: max swap interval " + std::to_string(parsed));
-                } else {
-                    WriteDiag("boot.cfg: invalid max_swap_interval (0-4), ignored");
-                }
                 continue;
             }
             if (line.starts_with("guest_clock_scale=")) {

@@ -212,15 +212,7 @@ void TextureCache<P>::RunGarbageCollector() {
             return false;
         }
         const bool must_download = IsDownloadable(image) && False(image.flags & ImageFlagBits::BadOverlap);
-        // Eden #4751: protect recently-used CostlyLoad (ASTC) textures (< 300 frames old) from
-        // aggressive GC thrashing unless memory is critically over budget.
-        constexpr u64 COSTLY_PROTECT_FRAMES = 300;
-        const bool recent_costly =
-            True(image.flags & ImageFlagBits::CostlyLoad) &&
-            total_used_memory < critical_memory &&
-            (frame_tick - lru_cache.Tick(image.lru_index)) < COSTLY_PROTECT_FRAMES;
         if ((!aggressive_mode && True(image.flags & ImageFlagBits::CostlyLoad)) ||
-            recent_costly ||
             (!high_priority_mode && !sparse_only && must_download)) {
             ++diag_gc[must_download ? 2 : 3];
             return false;

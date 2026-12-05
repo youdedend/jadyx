@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Jadyx Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "jadyx/storage/uwp_rom_storage.h"
-#include "jadyx/storage/rom_read_cache.h"
 #include "jadyx/storage/storage_path.h"
 #include "jadyx/i18n/localization.h"
 
@@ -116,16 +115,7 @@ public:
         if (offset >= size || !length || !data) return 0;
         length = std::min(length, size - offset);
         const Common::HostStalls::FileReadTimer read_timer;
-        std::scoped_lock lock{mutex}; // Serialize seek+read and cache access on this file.
-        const size_t done = read_cache.Read(
-            data, length, offset, size,
-            [this](u8* dst, size_t count, size_t pos) { return ReadRaw(dst, count, pos); });
-        if (done != length) LogReadFailure(ERROR_READ_FAULT);
-        read_timer.Done(done);
-        return done;
-    }
-private:
-    size_t ReadRaw(u8* data, size_t length, size_t offset) const {
+        std::scoped_lock lock{mutex}; // Serialize seek+read on this file, not the whole VFS.
         size_t done = 0;
         try {
             if (handle != INVALID_HANDLE_VALUE) {
@@ -166,8 +156,11 @@ private:
         } catch (const winrt::hresult_error& e) {
             LogReadFailure(static_cast<unsigned>(e.code().value));
         }
+        if (done != length) LogReadFailure(ERROR_READ_FAULT);
+        read_timer.Done(done);
         return done;
     }
+private:
     void LogReadFailure(unsigned error) const {
         storage_read_failure.store(true);
         if (!failed.exchange(true))
@@ -181,7 +174,6 @@ private:
     IRandomAccessStreamWithContentType stream{nullptr};
     size_t size{};
     mutable std::mutex mutex;
-    mutable RomReadCache read_cache;
     mutable std::atomic<bool> failed{};
 };
 
