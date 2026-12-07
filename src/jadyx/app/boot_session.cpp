@@ -554,7 +554,11 @@ void GameSession::PrepareGame() {
                                                         : "network: the game sees the internet");
     SyncNextendoBcat();
     prewarm_budget = PrewarmBudget{LoadPrewarmStep(program_id)};
-    if (config.jit_prewarm != BootConfig::JitPrewarm::Off) {
+    const bool fastmem_enabled = config.fastmem == BootConfig::Fastmem::Hybrid ||
+                                 config.fastmem == BootConfig::Fastmem::Full;
+    if (config.jit_prewarm != BootConfig::JitPrewarm::Off && fastmem_enabled) {
+        WriteDiag("step: CPU JIT prewarm skipped (fastmem active)");
+    } else if (config.jit_prewarm != BootConfig::JitPrewarm::Off) {
         // All guest cores are still stopped. Each owns a separate JIT; never
         // compile into an instance concurrently with Run or another compiler.
         // A resume warms too: its JIT starts empty like a boot's, and without the pass the

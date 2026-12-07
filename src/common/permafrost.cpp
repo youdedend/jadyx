@@ -84,6 +84,8 @@ struct Engine {
     u8* base{};
     size_t size{}; // whole granules only
     size_t granules{};
+    size_t exclude_first{};
+    size_t exclude_last{};
     Platform platform{};
     Config config;
     std::unique_ptr<Granule[]> table;
@@ -803,6 +805,10 @@ void Arm(Engine& e, Granule& g, u8* begin) {
     }
 }
 
+bool IsExcluded(const Engine& e, size_t index) noexcept {
+    return index >= e.exclude_first && index < e.exclude_last;
+}
+
 // Samples the resident granules: a probe still armed from the last round says untouched since.
 void Scout(Engine& e, u64 now, std::mutex& decommit_mutex) {
     if (now - e.last_scout > 4 * u64{e.config.scout_ms}) {
@@ -817,6 +823,9 @@ void Scout(Engine& e, u64 now, std::mutex& decommit_mutex) {
     for (size_t index = 0; index < e.granules;) {
         std::scoped_lock lock{decommit_mutex};
         for (size_t batch = 0; batch < SCOUT_BATCH && index < e.granules; ++batch, ++index) {
+            if (IsExcluded(e, index)) {
+                continue;
+            }
             Granule& g = e.table[index];
             if (g.state.load(std::memory_order_acquire) != Resident) {
                 continue;
@@ -959,6 +968,13 @@ bool Init(u8* base, size_t size, const Platform& platform, const Config& config)
     e->base = base;
     e->granules = size / GRANULE_SIZE;
     e->size = e->granules * GRANULE_SIZE;
+    if (config.exclude_size != 0 && config.exclude_offset < e->size) {
+        e->exclude_first = config.exclude_offset / GRANULE_SIZE;
+        const size_t exclude_end =
+            (std::min)(e->size, config.exclude_offset + config.exclude_size);
+        e->exclude_last =
+            (std::min)(e->granules, (exclude_end + GRANULE_SIZE - 1) / GRANULE_SIZE);
+    }
     e->platform = platform;
     e->config = config;
     e->writer_count = std::clamp<size_t>(config.writers, 1, MAX_WRITERS);
@@ -1029,7 +1045,7 @@ void AddStall(Engine& e, std::chrono::steady_clock::time_point start) {
 bool OnFault(u8* address, bool (*commit)(u8* address)) {
     size_t index{};
     Engine* const e = Find(address, index);
-    if (e == nullptr) {
+    if (e == nullptr || IsExcluded(*e, index)) {
         return commit(address);
     }
     Granule& g = e->table[index];
@@ -1090,6 +1106,9 @@ void ForgetPages(u8* begin, u8* end) {
     const size_t first_granule = static_cast<size_t>(begin - e->base) / GRANULE_SIZE;
     const size_t last_granule = static_cast<size_t>(end - 1 - e->base) / GRANULE_SIZE;
     for (size_t index = first_granule; index <= last_granule; ++index) {
+        if (IsExcluded(*e, index)) {
+            continue;
+        }
         Granule& g = e->table[index];
         u8* const granule = e->base + index * GRANULE_SIZE;
         const size_t first = static_cast<size_t>((std::max)(begin, granule) - granule) / PAGE_SIZE;
@@ -1346,6 +1365,9 @@ StepResult Step(u64 want, Urgency urgency, std::mutex& decommit_mutex) {
     // being written counts as given back already.
     const u64 write_limit = (std::min)(want, batch);
     for (size_t index = 0; index < e->granules; ++index) {
+        if (IsExcluded(*e, index)) {
+            continue;
+        }
         if (e->writing_bytes.load(std::memory_order_relaxed) >= write_limit) {
             break;
         }
@@ -1370,6 +1392,9 @@ StepResult Step(u64 want, Urgency urgency, std::mutex& decommit_mutex) {
     u32 shielded = 0;
     e->candidates.clear();
     for (size_t index = 0; index < e->granules; ++index) {
+        if (IsExcluded(*e, index)) {
+            continue;
+        }
         const Granule& g = e->table[index];
         const u8 state = g.state.load(std::memory_order_acquire);
         // A granule with nothing committed has nothing to give: one wholly on disk among them.

@@ -649,15 +649,20 @@ public:
             .prefetch = settings.prefetch,
             .pause_fill = settings.pause_fill,
             .pause_hosts = settings.pause_hosts,
+            .exclude_offset = hybrid ? hybrid_hot_offset : 0,
+            .exclude_size = hybrid ? hybrid_hot_size : 0,
         };
         if (Permafrost::Init(backing_base, backing_size, platform, config)) {
             LOG_INFO(HW_Memory,
                      "Permafrost on: {} MiB reserve, {} ms probation, {} ms idle, {} MiB batches, "
-                     "fill {} pages, prefetch {}, pause fill {}{}",
+                     "fill {} pages, prefetch {}, pause fill {}{}{}",
                      settings.reserve_bytes >> 20, settings.probation_ms, settings.min_idle_ms,
                      settings.batch_bytes >> 20, settings.fill_pages,
                      settings.prefetch ? "on" : "off", settings.pause_fill ? "on" : "off",
-                     settings.pause_fill && settings.pause_hosts ? " with the host threads" : "");
+                     settings.pause_fill && settings.pause_hosts ? " with the host threads" : "",
+                     hybrid ? fmt::format(", excluding {} MiB hybrid hot slice at {:#x}",
+                                          hybrid_hot_size >> 20, hybrid_hot_offset)
+                            : "");
         } else {
             LOG_WARNING(HW_Memory, "Permafrost off: the swap file could not be opened (error {})",
                         GetLastError());
@@ -812,6 +817,7 @@ public:
             LOG_WARNING(HW_Memory, "Failed to install the hybrid demand-commit handler");
             return false;
         }
+        StartGuestSwap();
         LOG_INFO(HW_Memory,
                  "Hybrid fastmem: {} MiB at DRAM offset {:#x}, {} GiB arena, alias budget {} MiB",
                  hybrid_hot_size >> 20, hybrid_hot_offset, virtual_size >> 30,

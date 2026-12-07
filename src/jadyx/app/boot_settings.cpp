@@ -302,7 +302,9 @@ void ApplyBootConfig(const BootConfig& config, const BootSurface& surface, bool 
               ", D3D12 pipeline workers on, dependent draws preserved" +
               ", JIT cache " + std::to_string(config.jit_cache_mib) + " MiB per core" +
               ", guest memory accesses " + (config.jit_thunks ? "through thunks" : "inline") +
-              (config.jit_shared_cache ? ", one JIT cache shared by the cores" : ""));
+              (config.jit_shared_cache && !fastmem_enabled
+                   ? ", one JIT cache shared by the cores"
+                   : ""));
     D3D12::SetTracedFrame(config.traced_frame, config.traced_frames);
     D3D12::SetMaterialProbe(config.material_probe_x, config.material_probe_y);
     D3D12::SetMaterialCaptureFrame(config.material_capture_frame);
@@ -316,13 +318,13 @@ void ApplyBootConfig(const BootConfig& config, const BootSurface& surface, bool 
     g_test_memory_limit = u64{config.memory_limit_mib} << 20;
     Core::SetJitCodeCacheSize(config.jit_cache_mib << 20);
     Dynarmic::SetCodeCacheCap(0);
-    Dynarmic::SetCodePageReuse(config.jit_page_reuse);
+    Dynarmic::SetCodePageReuse(fastmem_enabled ? false : config.jit_page_reuse);
     Dynarmic::SetDualMappedCode(config.jit_dual_map);
     Dynarmic::SetLockedCode(config.jit_lock_code);
     Dynarmic::SetLockedExecView(config.jit_lock_exec);
     Core::SetPageTableExclusives(config.inline_exclusives);
     Core::SetPageTableThunks(config.jit_thunks);
-    Core::SetJitSharedCodeCache(config.jit_shared_cache);
+    Core::SetJitSharedCodeCache(fastmem_enabled ? false : config.jit_shared_cache);
     D3D12::SetAppMemoryQuery(QueryAppMemory);
     D3D12::SetBcArrayDecode(!config.bc_arrays_native);
     D3D12::SetBc3dDecode(config.bc_3d_mode);

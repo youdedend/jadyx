@@ -1234,7 +1234,7 @@ static void ParseBootConfigPath(const std::string& file_path, BootConfig& config
             } else if (line.starts_with("fastmem_hot_mib=")) {
                 const auto requested = static_cast<u32>(
                     std::strtoul(line.c_str() + 16, nullptr, 10));
-                config.fastmem_hot_mib = std::clamp(requested, 128U, 448U);
+                config.fastmem_hot_mib = std::clamp(requested, 128U, 512U);
                 WriteDiag("boot.cfg: fastmem hot " +
                           std::to_string(config.fastmem_hot_mib) + " MiB");
             } else if (line == "async_shaders=0") {

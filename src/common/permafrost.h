@@ -81,6 +81,10 @@ struct Config {
     /// audio, HLE services) are paused too. Without it they may read a page still zero or have a
     /// write of theirs overwritten by the fill.
     bool pause_hosts{true};
+    /// Optional byte range [exclude_offset, exclude_offset + exclude_size) within the backing
+    /// that Permafrost must leave untouched (e.g. a section-backed hybrid fastmem hot slice).
+    size_t exclude_offset{};
+    size_t exclude_size{};
 };
 
 /// The calling thread runs guest code: it is paused while a read back fills pages. Unregistered
