@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <cstddef>
 #include <vector>
 
@@ -38,55 +39,68 @@ Loader::ResultStatus ProgramMetadata::Load(VirtualFile file) {
     }
 
     // Load acid_file_access per-component instead of the entire struct, since this struct does not
-    // reflect the layout of the real data.
-    std::size_t current_offset = acid_header.fac_offset;
-    if (sizeof(FileAccessControl::version) != file->ReadBytes(&acid_file_access.version,
-                                                              sizeof(FileAccessControl::version),
-                                                              current_offset)) {
-        return Loader::ResultStatus::ErrorBadFileAccessControl;
-    }
-    if (sizeof(FileAccessControl::permissions) !=
+    // reflect the layout of the real data. Per the Switch NPDM spec, fac_offset is relative to
+    // npdm_header.acid_offset, and compact homebrew NPDMs may have a 0x1C-byte (or empty) FAC.
+    acid_file_access = {};
+    const std::size_t fac_base = npdm_header.acid_offset + acid_header.fac_offset;
+    if (acid_header.fac_size >= sizeof(FileAccessControl::version) + 3 +
+                                    sizeof(FileAccessControl::permissions) &&
+        fac_base + sizeof(FileAccessControl::version) + 3 +
+                sizeof(FileAccessControl::permissions) <=
+            total_size) {
+        std::size_t current_offset = fac_base;
+        file->ReadBytes(&acid_file_access.version, sizeof(FileAccessControl::version),
+                        current_offset);
         file->ReadBytes(&acid_file_access.permissions, sizeof(FileAccessControl::permissions),
-                        current_offset += sizeof(FileAccessControl::version) + 3)) {
-        return Loader::ResultStatus::ErrorBadFileAccessControl;
-    }
-    if (sizeof(FileAccessControl::unknown) !=
-        file->ReadBytes(&acid_file_access.unknown, sizeof(FileAccessControl::unknown),
-                        current_offset + sizeof(FileAccessControl::permissions))) {
-        return Loader::ResultStatus::ErrorBadFileAccessControl;
+                        current_offset += sizeof(FileAccessControl::version) + 3);
+        const std::size_t unk_offset = current_offset + sizeof(FileAccessControl::permissions);
+        if (unk_offset < total_size) {
+            const std::size_t avail = std::min(sizeof(FileAccessControl::unknown),
+                                               total_size - unk_offset);
+            file->ReadBytes(acid_file_access.unknown.data(), avail, unk_offset);
+        }
+    } else {
+        LOG_WARNING(Service_FS,
+                    "NPDM has minimal/missing ACID FAC (offset={:#x}, size={:#x}, total={:#x}); "
+                    "using permissive default",
+                    fac_base, acid_header.fac_size, total_size);
+        acid_file_access.permissions = 0xFFFFFFFFFFFFFFFFULL;
     }
 
-    // Load aci_file_access per-component instead of the entire struct, same as acid_file_access
-    current_offset = aci_header.fah_offset;
-    if (sizeof(FileAccessHeader::version) != file->ReadBytes(&aci_file_access.version,
-                                                             sizeof(FileAccessHeader::version),
-                                                             current_offset)) {
-        return Loader::ResultStatus::ErrorBadFileAccessHeader;
-    }
-    if (sizeof(FileAccessHeader::permissions) !=
+    // Load aci_file_access per-component instead of the entire struct, same as acid_file_access.
+    // fah_offset is relative to npdm_header.aci_offset.
+    aci_file_access = {};
+    const std::size_t fah_base = npdm_header.aci_offset + aci_header.fah_offset;
+    if (aci_header.fah_size >= sizeof(FileAccessHeader::version) + 3 +
+                                   sizeof(FileAccessHeader::permissions) &&
+        fah_base + sizeof(FileAccessHeader::version) + 3 +
+                sizeof(FileAccessHeader::permissions) <=
+            total_size) {
+        std::size_t current_offset = fah_base;
+        file->ReadBytes(&aci_file_access.version, sizeof(FileAccessHeader::version),
+                        current_offset);
         file->ReadBytes(&aci_file_access.permissions, sizeof(FileAccessHeader::permissions),
-                        current_offset += sizeof(FileAccessHeader::version) + 3)) {
-        return Loader::ResultStatus::ErrorBadFileAccessHeader;
-    }
-    if (sizeof(FileAccessHeader::unk_offset) !=
-        file->ReadBytes(&aci_file_access.unk_offset, sizeof(FileAccessHeader::unk_offset),
-                        current_offset += sizeof(FileAccessHeader::permissions))) {
-        return Loader::ResultStatus::ErrorBadFileAccessHeader;
-    }
-    if (sizeof(FileAccessHeader::unk_size) !=
-        file->ReadBytes(&aci_file_access.unk_size, sizeof(FileAccessHeader::unk_size),
-                        current_offset += sizeof(FileAccessHeader::unk_offset))) {
-        return Loader::ResultStatus::ErrorBadFileAccessHeader;
-    }
-    if (sizeof(FileAccessHeader::unk_offset_2) !=
-        file->ReadBytes(&aci_file_access.unk_offset_2, sizeof(FileAccessHeader::unk_offset_2),
-                        current_offset += sizeof(FileAccessHeader::unk_size))) {
-        return Loader::ResultStatus::ErrorBadFileAccessHeader;
-    }
-    if (sizeof(FileAccessHeader::unk_size_2) !=
-        file->ReadBytes(&aci_file_access.unk_size_2, sizeof(FileAccessHeader::unk_size_2),
-                        current_offset + sizeof(FileAccessHeader::unk_offset_2))) {
-        return Loader::ResultStatus::ErrorBadFileAccessHeader;
+                        current_offset += sizeof(FileAccessHeader::version) + 3);
+        current_offset += sizeof(FileAccessHeader::permissions);
+        if (current_offset + sizeof(FileAccessHeader::unk_offset) +
+                sizeof(FileAccessHeader::unk_size) + sizeof(FileAccessHeader::unk_offset_2) +
+                sizeof(FileAccessHeader::unk_size_2) <=
+            total_size) {
+            file->ReadBytes(&aci_file_access.unk_offset, sizeof(FileAccessHeader::unk_offset),
+                            current_offset);
+            file->ReadBytes(&aci_file_access.unk_size, sizeof(FileAccessHeader::unk_size),
+                            current_offset += sizeof(FileAccessHeader::unk_offset));
+            file->ReadBytes(&aci_file_access.unk_offset_2, sizeof(FileAccessHeader::unk_offset_2),
+                            current_offset += sizeof(FileAccessHeader::unk_size));
+            file->ReadBytes(&aci_file_access.unk_size_2, sizeof(FileAccessHeader::unk_size_2),
+                            current_offset + sizeof(FileAccessHeader::unk_offset_2));
+        }
+    } else {
+        LOG_WARNING(Service_FS,
+                    "NPDM has minimal/missing ACI FAH (offset={:#x}, size={:#x}, total={:#x}); "
+                    "using permissive default",
+                    fah_base, aci_header.fah_size, total_size);
+        aci_file_access.permissions = 0xFFFFFFFFFFFFFFFFULL;
     }
 
     aci_kernel_capabilities.resize(aci_header.kac_size / sizeof(u32));
