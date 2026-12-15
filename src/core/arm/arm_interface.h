@@ -105,6 +105,15 @@ public:
     virtual const Kernel::DebugWatchpoint* HaltedWatchpoint() const = 0;
     virtual void RewindBreakpointInstruction() = 0;
 
+    struct UserDataAbortInfo {
+        u64 fault_addr{};
+        u32 esr{};
+        bool valid{};
+    };
+    virtual UserDataAbortInfo ConsumeUserDataAbort() {
+        return {};
+    }
+
     // JIT profile prewarm (core/arm/jit_prewarm.h). Call once after loading the image,
     // before any guest core runs. nullptr when this backend has no profile support.
     virtual JitPrewarm::Owner* LoadPrewarmProfile() {

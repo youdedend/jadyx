@@ -255,8 +255,41 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
             return;
         }
 
-        // Notify the debugger and go to sleep on data abort.
+        // Notify the debugger and go to sleep on data abort, or deliver to the guest user-mode
+        // exception handler when user_exceptions=1 is enabled.
         if (data_abort) {
+            const auto abort = interface->ConsumeUserDataAbort();
+            if (abort.valid && process->Is64Bit()) {
+                interface->GetContext(thread->GetContext());
+                if (process->EnterUserException(kernel)) {
+                    const u64 plr = GetInteger(process->GetProcessLocalRegionAddress());
+                    const u64 frame_addr = plr + 0x140;
+                    auto& ctx = thread->GetContext();
+                    KProcess::UserExceptionFrameA64 frame{};
+                    for (std::size_t i = 0; i < frame.r.size(); ++i) {
+                        frame.r[i] = ctx.r[i];
+                    }
+                    frame.lr = ctx.lr;
+                    frame.sp = ctx.sp;
+                    frame.pc = ctx.pc;
+                    frame.pstate = static_cast<u32>(ctx.pstate);
+                    frame.esr = abort.esr;
+                    frame.far = abort.fault_addr;
+                    process->GetMemory().WriteBlock(frame_addr, &frame, sizeof(frame));
+                    process->SetExceptionFrameAddress(frame_addr);
+                    // Horizon OS A64 user exception ABI: x0 = ExceptionType::DataAbort (0x102),
+                    // x1 = frame_addr, sp = frame_addr (0x140-byte stack below it in PLR),
+                    // pc = process entry point (crt0 branches to __libnx_exception_entry).
+                    ctx.r[0] = 0x102;
+                    ctx.r[1] = frame_addr;
+                    ctx.sp = frame_addr;
+                    ctx.pc = GetInteger(process->GetEntryPoint());
+                    if (auto* cur_arm = process->GetArmInterface(kernel.CurrentPhysicalCoreIndex())) {
+                        cur_arm->SetContext(ctx);
+                    }
+                    return;
+                }
+            }
             if (system.DebuggerEnabled()) {
                 system.GetDebugger().NotifyThreadWatchpoint(thread, *interface->HaltedWatchpoint());
             }

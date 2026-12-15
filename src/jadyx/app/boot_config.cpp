@@ -734,6 +734,12 @@ static void ParseBootConfigPath(const std::string& file_path, BootConfig& config
                 WriteDiag("boot.cfg: sdmc_dir=" + config.sdmc_dir);
                 continue;
             }
+            if (line == "user_exceptions=1" || line == "user_exceptions=0") {
+                config.user_exceptions = line.back() == '1';
+                WriteDiag(std::string("boot.cfg: user_exceptions ") +
+                          (config.user_exceptions ? "on" : "off"));
+                continue;
+            }
             constexpr std::string_view key = "run_seconds=";
             constexpr std::string_view hunt_at_key = "hunt_at=";
             if (line.starts_with(hunt_at_key)) {

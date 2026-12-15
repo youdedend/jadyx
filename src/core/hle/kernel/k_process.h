@@ -115,6 +115,7 @@ private:
     KResourceLimit* m_resource_limit{};
     KSystemResource* m_system_resource{};
     KThread* m_exception_thread{};
+    u64 m_exception_frame_address{};
 
     size_t m_code_size{};
     size_t m_main_thread_stack_size{};
@@ -385,6 +386,27 @@ public:
 
     KThread* GetExceptionThread() const {
         return m_exception_thread;
+    }
+
+    struct UserExceptionFrameA64 {
+        std::array<u64, 9> r{};
+        u64 lr{};
+        u64 sp{};
+        u64 pc{};
+        u32 pstate{};
+        u32 afsr0{};
+        u32 afsr1{};
+        u32 esr{};
+        u64 far{};
+        u64 padding{};
+    };
+    static_assert(sizeof(UserExceptionFrameA64) == 0x80);
+
+    u64 GetExceptionFrameAddress() const {
+        return m_exception_frame_address;
+    }
+    void SetExceptionFrameAddress(u64 addr) {
+        m_exception_frame_address = addr;
     }
 
     void AddCpuTime(s64 diff) {

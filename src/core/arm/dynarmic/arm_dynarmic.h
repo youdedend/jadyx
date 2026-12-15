@@ -64,4 +64,14 @@ inline void SetJitSharedCodeCache(bool enabled) {
     g_jit_shared_code_cache.store(enabled, std::memory_order_relaxed);
 }
 
+/// Whether 64-bit guest Data Aborts (unmapped/permission faults) are delivered to the guest
+/// user-mode exception handler (__libnx_exception_entry + svcReturnFromException). Defaults off.
+inline std::atomic<bool> g_user_exceptions{false};
+inline void SetUserExceptionsEnabled(bool enabled) {
+    g_user_exceptions.store(enabled, std::memory_order_relaxed);
+}
+inline bool UserExceptionsEnabled() {
+    return g_user_exceptions.load(std::memory_order_relaxed);
+}
+
 } // namespace Core

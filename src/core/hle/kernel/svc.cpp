@@ -2580,7 +2580,9 @@ void Call(Core::System& system, u32 imm) {
         }
         ReportInvalidHandle(kernel, imm, in_args, ctx.pc, ctx.lr);
     }
-    kernel.CurrentPhysicalCore().LoadSvcArguments(process, args);
+    if (imm != static_cast<u32>(SvcId::ReturnFromException)) {
+        kernel.CurrentPhysicalCore().LoadSvcArguments(process, args);
+    }
     GetCurrentThread(kernel).GetStackParameters().is_calling_svc = false;
     if (call_kind != CallKind::Wait) {
         Common::HostStalls::RecordGuestCall(

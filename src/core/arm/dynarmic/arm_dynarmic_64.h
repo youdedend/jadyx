@@ -112,8 +112,17 @@ public:
 protected:
     const Kernel::DebugWatchpoint* HaltedWatchpoint() const override;
     void RewindBreakpointInstruction() override;
+    UserDataAbortInfo ConsumeUserDataAbort() override {
+        const auto info = m_user_data_abort;
+        m_user_data_abort = {};
+        return info;
+    }
 
 private:
+    void SetUserDataAbort(u64 fault_addr, u32 esr) {
+        m_user_data_abort = UserDataAbortInfo{fault_addr, esr, true};
+    }
+
     System& m_system;
     DynarmicExclusiveMonitor& m_exclusive_monitor;
 
@@ -128,6 +137,7 @@ private:
     std::optional<Dynarmic::A64::Jit> m_jit{};
     // After m_jit: destroyed first, while it can still detach its observer from the JIT.
     std::unique_ptr<JitPrewarm::Owner> m_prewarm;
+    UserDataAbortInfo m_user_data_abort{};
 
     // SVC callback
     u32 m_svc{};

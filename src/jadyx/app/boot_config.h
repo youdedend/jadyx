@@ -494,6 +494,8 @@ struct BootConfig {
     u32 fastmem_hot_mib{384};
     /// Optional custom path for the emulated SD card root ("sdmc_dir=E:\sdmc").
     std::string sdmc_dir;
+    /// Deliver 64-bit guest Data Aborts to the guest user-mode exception handler ("user_exceptions=1").
+    bool user_exceptions{false};
     /// "cpu_accuracy=accurate|auto|unsafe". Unsafe: reduced-error floating point cut the guest core's
     /// frame enough to stop most falls to 20 fps while the camera turns.
     Settings::CpuAccuracy cpu_accuracy{Settings::CpuAccuracy::Unsafe};

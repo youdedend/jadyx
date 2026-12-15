@@ -6,6 +6,7 @@
 
 #include <cctype>
 #include "common/bug_tracker.h"
+#include "core/arm/arm_interface.h"
 #include "core/core.h"
 #include "core/debugger/debugger.h"
 #include "core/hle/kernel/k_process.h"
@@ -140,7 +141,39 @@ void Break(Core::System& system, BreakReason reason, u64 info1, u64 info2) {
 }
 
 void ReturnFromException(Core::System& system, Result result) {
-    UNIMPLEMENTED();
+    auto& kernel = system.Kernel();
+    auto& process = GetCurrentProcess(kernel);
+    auto& thread = GetCurrentThread(kernel);
+
+    if (process.GetExceptionThread() != &thread || !process.Is64Bit()) {
+        LOG_WARNING(Kernel_SVC, "ReturnFromException called outside user exception (result={:#x})",
+                    result.raw);
+        return;
+    }
+
+    if (result.IsSuccess()) {
+        KProcess::UserExceptionFrameA64 frame{};
+        process.GetMemory().ReadBlock(process.GetExceptionFrameAddress(), &frame, sizeof(frame));
+        ThreadContext ctx{};
+        if (auto* arm = process.GetArmInterface(kernel.CurrentPhysicalCoreIndex())) {
+            arm->GetContext(ctx);
+            for (std::size_t i = 0; i < frame.r.size(); ++i) {
+                ctx.r[i] = frame.r[i];
+            }
+            ctx.lr = frame.lr;
+            ctx.sp = frame.sp;
+            ctx.pc = frame.pc;
+            ctx.pstate = frame.pstate;
+            arm->SetContext(ctx);
+            thread.GetContext() = ctx;
+        }
+        process.LeaveUserException(kernel);
+    } else {
+        LOG_CRITICAL(Kernel_SVC, "ReturnFromException failed with result={:#x}; terminating thread",
+                     result.raw);
+        process.LeaveUserException(kernel);
+        thread.Exit();
+    }
 }
 
 void Break64(Core::System& system, BreakReason break_reason, uint64_t arg, uint64_t size) {

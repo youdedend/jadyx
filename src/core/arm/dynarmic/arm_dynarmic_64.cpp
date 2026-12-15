@@ -29,13 +29,16 @@ using namespace Common::Literals;
 DynarmicCallbacks64::DynarmicCallbacks64(ArmDynarmic64& parent, Kernel::KProcess* process)
     : m_parent{parent}, m_memory(process->GetMemory())
     , m_process(process), m_debugger_enabled{parent.m_system.DebuggerEnabled()}
-    , m_check_memory_access{m_debugger_enabled || !Settings::values.cpuopt_ignore_memory_aborts.GetValue()}
+    , m_check_memory_access{m_debugger_enabled || Core::UserExceptionsEnabled() ||
+                            !Settings::values.cpuopt_ignore_memory_aborts.GetValue()}
 {}
 
 u64 DynarmicCallbacks64::MemoryRead(u64 vaddr, size_t size) {
     const CpuProfile::CallbackTimer read_timer{m_parent.m_core_index, true};
     CpuProfile::Add(m_parent.m_core_index, CpuProfile::Counter::Reads);
-    CheckMemoryAccess(vaddr, size, Kernel::DebugWatchpointType::Read);
+    if (!CheckMemoryAccess(vaddr, size, Kernel::DebugWatchpointType::Read)) {
+        return 0;
+    }
     u64 value{};
     switch (size) {
     case sizeof(u64): value = m_memory.Read64(vaddr); break;
@@ -52,7 +55,9 @@ u64 DynarmicCallbacks64::MemoryRead(u64 vaddr, size_t size) {
 Dynarmic::A64::Vector DynarmicCallbacks64::MemoryRead128(u64 vaddr) {
     CpuProfile::Add(m_parent.m_core_index, CpuProfile::Counter::Reads);
     CpuProfile::Add(m_parent.m_core_index, CpuProfile::Counter::Reads128);
-    CheckMemoryAccess(vaddr, 16, Kernel::DebugWatchpointType::Read);
+    if (!CheckMemoryAccess(vaddr, 16, Kernel::DebugWatchpointType::Read)) {
+        return {};
+    }
     const Dynarmic::A64::Vector value{m_memory.Read64(vaddr), m_memory.Read64(vaddr + 8)};
     if (Core::Memory::g_unmapped_access != 0) [[unlikely]] {
         NoteWildAccess();
@@ -259,6 +264,35 @@ bool DynarmicCallbacks64::CheckMemoryAccess(u64 addr, u64 size, Kernel::DebugWat
         return true;
     }
 
+    if (Core::UserExceptionsEnabled() && m_process && m_process->IsApplication()) {
+        if (!m_memory.IsValidVirtualAddressRange(addr, size)) {
+            const u32 esr = (0x24u << 26) | (1u << 25) |
+                            (type == Kernel::DebugWatchpointType::Write ? (1u << 6) : 0u) | 0x07u;
+            m_parent.SetUserDataAbort(addr, esr);
+            m_parent.m_jit->HaltExecution(DataAbort);
+            return false;
+        }
+        if (type == Kernel::DebugWatchpointType::Write) {
+            Kernel::KMemoryInfo mem_info{};
+            Kernel::Svc::PageInfo page_info{};
+            if (m_process->GetPageTable()
+                    .QueryInfo(&mem_info, &page_info, Kernel::KProcessAddress{addr})
+                    .IsSuccess()) {
+                const auto perm = mem_info.GetSvcMemoryInfo().permission;
+                if ((perm & Kernel::Svc::MemoryPermission::Write) ==
+                    Kernel::Svc::MemoryPermission::None) {
+                    const u32 esr = (0x24u << 26) | (1u << 25) | (1u << 6) | 0x0Fu;
+                    m_parent.SetUserDataAbort(addr, esr);
+                    m_parent.m_jit->HaltExecution(DataAbort);
+                    return false;
+                }
+            }
+        }
+        if (!m_debugger_enabled) {
+            return true;
+        }
+    }
+
     if (!m_memory.IsValidVirtualAddressRange(addr, size)) {
         LOG_CRITICAL(Core_ARM, "Stopping execution due to unmapped memory access at {:#x}",
                         addr);
@@ -352,7 +386,7 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
 #endif
 
     // Allow memory fault handling to work
-    if (m_system.DebuggerEnabled()) {
+    if (m_system.DebuggerEnabled() || Core::UserExceptionsEnabled()) {
         config.check_halt_on_memory_access = true;
     }
 
