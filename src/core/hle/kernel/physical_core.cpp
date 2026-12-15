@@ -274,7 +274,7 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
                     frame.pc = ctx.pc;
                     frame.pstate = static_cast<u32>(ctx.pstate);
                     frame.esr = abort.esr;
-                    frame.far = abort.fault_addr;
+                    frame.far_addr = abort.fault_addr;
                     process->GetMemory().WriteBlock(frame_addr, &frame, sizeof(frame));
                     process->SetExceptionFrameAddress(frame_addr);
                     // Horizon OS A64 user exception ABI: x0 = ExceptionType::DataAbort (0x102),

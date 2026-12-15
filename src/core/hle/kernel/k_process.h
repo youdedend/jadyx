@@ -397,7 +397,7 @@ public:
         u32 afsr0{};
         u32 afsr1{};
         u32 esr{};
-        u64 far{};
+        u64 far_addr{};
         u64 padding{};
     };
     static_assert(sizeof(UserExceptionFrameA64) == 0x80);
