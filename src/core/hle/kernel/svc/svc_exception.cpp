@@ -172,7 +172,7 @@ void ReturnFromException(Core::System& system, Result result) {
         LOG_CRITICAL(Kernel_SVC, "ReturnFromException failed with result={:#x}; terminating thread",
                      result.raw);
         process.LeaveUserException(kernel);
-        thread.Exit();
+        thread.Exit(kernel);
     }
 }
 
