@@ -1237,6 +1237,9 @@ static void ParseBootConfigPath(const std::string& file_path, BootConfig& config
                 config.fastmem_hot_mib = std::clamp(requested, 128U, 512U);
                 WriteDiag("boot.cfg: fastmem hot " +
                           std::to_string(config.fastmem_hot_mib) + " MiB");
+            } else if (line.starts_with("sdmc_dir=")) {
+                config.sdmc_dir = line.substr(9);
+                WriteDiag("boot.cfg: sdmc_dir=" + config.sdmc_dir);
             } else if (line == "async_shaders=0") {
                 config.async_shaders = false;
                 WriteDiag("boot.cfg: asynchronous shaders off");

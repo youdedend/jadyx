@@ -10,6 +10,7 @@
 #include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Windows.Storage.h>
 
+#include "common/fs/path_util.h"
 #include "common/host_memory.h"
 #include "common/page_table.h"
 #include "common/logging.h"
@@ -290,6 +291,14 @@ void ApplyBootConfig(const BootConfig& config, const BootSurface& surface, bool 
         .pause_fill = config.guest_swap_pause_fill,
         .pause_hosts = config.guest_swap_pause_hosts,
     });
+    if (!config.sdmc_dir.empty()) {
+        Common::FS::SetEdenPath(Common::FS::EdenPath::SDMCDir,
+                                std::filesystem::path{config.sdmc_dir});
+        WriteDiag("step: SDMC directory overridden -> " + config.sdmc_dir);
+    } else {
+        Common::FS::SetEdenPath(Common::FS::EdenPath::SDMCDir,
+                                Common::FS::GetEdenPath(Common::FS::EdenPath::EdenDir) / "sdmc");
+    }
     // Keep the shared setting for other backends. D3D12 prepares on workers and always waits
     // for the exact PSO when a dependent draw reaches the command stream.
     Settings::values.use_asynchronous_shaders.SetValue(config.async_shaders);
