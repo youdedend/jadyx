@@ -288,19 +288,11 @@ bool DynarmicCallbacks64::CheckMemoryAccess(u64 addr, u64 size, Kernel::DebugWat
             const u64 end = addr + size;
             u64 check_addr = addr;
             while (check_addr < end) {
-                Kernel::KMemoryInfo mem_info{};
-                Kernel::Svc::PageInfo page_info{};
-                if (m_process->GetPageTable()
-                        .QueryInfo(&mem_info, &page_info, Kernel::KProcessAddress{check_addr})
-                        .IsSuccess()) {
-                    const auto perm = mem_info.GetSvcMemoryInfo().permission;
-                    if ((perm & Kernel::Svc::MemoryPermission::Write) ==
-                        Kernel::Svc::MemoryPermission::None) {
-                        const u32 esr = (0x24u << 26) | (1u << 25) | (1u << 6) | 0x0Fu;
-                        m_parent.SetUserDataAbort(check_addr, esr);
-                        m_parent.m_jit->HaltExecution(DataAbort);
-                        return false;
-                    }
+                if (m_memory.IsReadOnlyVirtualAddress(check_addr)) {
+                    const u32 esr = (0x24u << 26) | (1u << 25) | (1u << 6) | 0x0Fu;
+                    m_parent.SetUserDataAbort(check_addr, esr);
+                    m_parent.m_jit->HaltExecution(DataAbort);
+                    return false;
                 }
                 check_addr = (check_addr & ~Core::Memory::YUZU_PAGEMASK) + Core::Memory::YUZU_PAGESIZE;
             }

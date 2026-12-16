@@ -74,6 +74,47 @@ struct Memory::Impl {
 #endif
     }
 
+    void UpdateReadOnlyRange(u64 base, u64 size, bool is_readonly) {
+        if (size == 0) {
+            return;
+        }
+        const u64 end = base + size;
+        std::scoped_lock lk{readonly_ranges_mutex};
+        std::vector<std::pair<u64, u64>> updated;
+        updated.reserve(readonly_ranges.size() + 2);
+        for (const auto& [r_start, r_end] : readonly_ranges) {
+            if (r_end <= base || r_start >= end) {
+                updated.emplace_back(r_start, r_end);
+                continue;
+            }
+            if (r_start < base) {
+                updated.emplace_back(r_start, base);
+            }
+            if (r_end > end) {
+                updated.emplace_back(end, r_end);
+            }
+        }
+        if (is_readonly) {
+            updated.emplace_back(base, end);
+        }
+        readonly_ranges = std::move(updated);
+        readonly_range_count.store(static_cast<u32>(readonly_ranges.size()),
+                                   std::memory_order_release);
+    }
+
+    [[nodiscard]] bool IsReadOnlyVirtualAddress(VAddr vaddr) const {
+        if (readonly_range_count.load(std::memory_order_acquire) == 0) {
+            return false;
+        }
+        std::scoped_lock lk{readonly_ranges_mutex};
+        for (const auto& [start, end] : readonly_ranges) {
+            if (vaddr >= start && vaddr < end) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void MapMemoryRegion(Common::PageTable& page_table, Common::ProcessAddress base, u64 size,
                          Common::PhysicalAddress target, Common::MemoryPermission perms,
                          bool separate_heap) {
@@ -83,6 +124,9 @@ struct Memory::Impl {
                    GetInteger(target));
         MapPages(page_table, base / YUZU_PAGESIZE, size / YUZU_PAGESIZE, target,
                  Common::PageType::Memory);
+        if (True(perms & Common::MemoryPermission::Write)) {
+            UpdateReadOnlyRange(GetInteger(base), size, false);
+        }
 
         if (current_page_table->fastmem_arena) {
             host_buffer->Map(GetInteger(base), GetInteger(target) - DramMemoryMap::Base, size, perms, separate_heap);
@@ -95,6 +139,7 @@ struct Memory::Impl {
         ASSERT_MSG((base & YUZU_PAGEMASK) == 0, "non-page aligned base: {:016X}", GetInteger(base));
         MapPages(page_table, base / YUZU_PAGESIZE, size / YUZU_PAGESIZE, 0,
                  Common::PageType::Unmapped);
+        UpdateReadOnlyRange(GetInteger(base), size, false);
 
         if (current_page_table->fastmem_arena) {
             host_buffer->Unmap(GetInteger(base), size, separate_heap);
@@ -105,6 +150,23 @@ struct Memory::Impl {
                        Common::MemoryPermission perms) {
         ASSERT_MSG((size & YUZU_PAGEMASK) == 0, "non-page aligned size: {:016X}", size);
         ASSERT_MSG((vaddr & YUZU_PAGEMASK) == 0, "non-page aligned base: {:016X}", vaddr);
+
+        const bool writable = True(perms & Common::MemoryPermission::Write);
+        UpdateReadOnlyRange(vaddr, size, !writable);
+
+        if (size > 0 && AddressSpaceContains(page_table, vaddr, size)) {
+            const u64 begin_page = vaddr >> YUZU_PAGEBITS;
+            const u64 end_page = (vaddr + size) >> YUZU_PAGEBITS;
+            page_table.entries.CommitRegion(begin_page, end_page);
+            page_table.jit_entries.CommitRegion(begin_page, end_page);
+            for (u64 page = begin_page; page < end_page; ++page) {
+                const auto [pointer, page_type, _] =
+                    page_table.entries.GetUnchecked(page).PointerTypeBlock(true);
+                if (page_type == Common::PageType::Memory) {
+                    page_table.jit_entries.GetUnchecked(page).Store(writable ? pointer : 0);
+                }
+            }
+        }
 
         if (!current_page_table->fastmem_arena) {
             return;
@@ -944,6 +1006,9 @@ struct Memory::Impl {
     std::array<Common::ScratchBuffer<u32>, Core::Hardware::NUM_CPU_CORES> scratch_buffers{};
     std::span<Core::GPUDirtyMemoryManager> gpu_dirty_managers;
     std::mutex sys_core_guard;
+    std::atomic<u32> readonly_range_count{0};
+    mutable std::mutex readonly_ranges_mutex;
+    std::vector<std::pair<u64, u64>> readonly_ranges;
 #ifdef __ANDROID__
     std::optional<Common::HeapTracker> heap_tracker;
     Common::HeapTracker* host_buffer{};
@@ -980,6 +1045,10 @@ void Memory::UnmapRegion(Common::PageTable& page_table, Common::ProcessAddress b
 void Memory::ProtectRegion(Common::PageTable& page_table, Common::ProcessAddress vaddr, u64 size,
                            Common::MemoryPermission perms) {
     impl->ProtectRegion(page_table, GetInteger(vaddr), size, perms);
+}
+
+bool Memory::IsReadOnlyVirtualAddress(const Common::ProcessAddress vaddr) const {
+    return impl->IsReadOnlyVirtualAddress(GetInteger(vaddr));
 }
 
 bool Memory::IsValidVirtualAddress(const Common::ProcessAddress vaddr) const {

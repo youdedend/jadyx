@@ -145,6 +145,10 @@ public:
      */
     [[nodiscard]] bool IsValidVirtualAddressRange(Common::ProcessAddress base, u64 size) const;
 
+    /// Lock-free fast-path check for pages marked read-only via ProtectRegion (never acquires
+    /// kernel locks or yields fibers; safe to call from JIT memory callbacks).
+    [[nodiscard]] bool IsReadOnlyVirtualAddress(Common::ProcessAddress vaddr) const;
+
     /**
      * Gets a pointer to the given address.
      *
