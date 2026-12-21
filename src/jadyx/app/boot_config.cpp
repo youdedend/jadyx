@@ -729,6 +729,11 @@ static void ParseBootConfigPath(const std::string& file_path, BootConfig& config
                 parse_memory_key(line);
                 continue;
             }
+            if (line == "icache_broadcast=1" || line == "icache_broadcast=0") {
+                config.icache_broadcast = line == "icache_broadcast=1";
+                WriteDiag("boot.cfg: " + line);
+                continue;
+            }
             if (line.starts_with("sdmc_dir=")) {
                 config.sdmc_dir = line.substr(9);
                 WriteDiag("boot.cfg: sdmc_dir=" + config.sdmc_dir);
